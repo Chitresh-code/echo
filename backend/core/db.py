@@ -47,10 +47,10 @@ async def db(request: Request) -> AsyncIterator[AsyncSession]:
 metadata = MetaData()
 
 
-def _as_utc(value: datetime) -> datetime:
+def as_utc(value: datetime) -> datetime:
     return value if value.tzinfo else value.replace(tzinfo=UTC)
 
 
 # SQLite keeps no time zone, so stored times come back naive. They were written in UTC, and API
 # responses must say so, or a browser reads them as its own local time.
-UtcDateTime = Annotated[datetime, AfterValidator(_as_utc)]
+UtcDateTime = Annotated[datetime, AfterValidator(as_utc)]

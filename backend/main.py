@@ -27,6 +27,7 @@ from core.preview_host import PreviewHostMiddleware
 from core.request_id import RequestIdMiddleware
 from core.responses import EnvelopeJSONResponse
 from core.web_app import WebHeadersMiddleware, csp, serve_web_app
+from apps.learning.routers.learning_router import router as learning_router
 from lifespan import lifespan
 
 # The user guide, plain HTML kept at the repo root next to the backend, and the built browser app.
@@ -80,6 +81,7 @@ def create_app(web_dir: Path | None = None) -> FastAPI:
     app.include_router(preview_router)
     app.include_router(terminal_router)
     app.include_router(terminal_socket_router)
+    app.include_router(learning_router)
 
     # The mount only matches /docs/..., so without this a bare /docs would reach the web app's
     # catch-all and show the app instead of the guide.

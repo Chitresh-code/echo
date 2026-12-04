@@ -279,3 +279,60 @@ def test_a_turn_without_signals_leaves_the_counts_unknown():
     with echo.client() as client:
         result = learning.run_trial(client, SCENARIO, 1, "c", "m", "judge-m", "low")
     assert result["error"] is None and result["probe_tools"] is None and result["tainted"] is None
+
+
+class ReviewingEcho(FakeEcho):
+    """Adds the review routes: a review finishes on the second look and proposes one note per chat."""
+
+    def __init__(self, agent=None):
+        super().__init__(agent)
+        self.looks = 0
+        self.accepted: list[str] = []
+
+    def handle(self, request):
+        path, method = request.url.path, request.method
+        if path.endswith("/review") and method == "POST":
+            return httpx.Response(202, json={"success": True, "data": {}})
+        if path.endswith("/reviews"):
+            self.looks += 1
+            status = "running" if self.looks % 2 else "done"
+            return self._ok({"reviews": [{"status": status, "usage": {"inputTokens": 40, "outputTokens": 10}}]})
+        if path.endswith("/proposals"):
+            return self._ok({"proposals": [{"id": "p1", "chat_id": "chat"}, {"id": "p2", "chat_id": "elsewhere"}]})
+        if path.endswith("/accept"):
+            self.accepted.append(path.split("/")[-2])
+            return self._ok({})
+        return super().handle(request)
+
+
+def test_review_accepts_every_proposal_of_the_chat_and_counts_its_tokens():
+    echo = ReviewingEcho()
+    result = {"tokens": 0, "review_tokens": 0, "proposals": 0, "accepted": 0, "reviews_unfinished": 0}
+    with echo.client() as client:
+        learning.review_and_accept(client, "ws0", "chat", result, sleep=lambda s: None)
+    assert echo.accepted == ["p1"] and echo.looks == 2
+    assert result["proposals"] == result["accepted"] == 1 and result["review_tokens"] == result["tokens"] == 50
+
+
+def test_a_review_that_never_ends_is_counted_and_skipped(monkeypatch):
+    echo = ReviewingEcho()
+    monkeypatch.setattr(learning, "REVIEW_WAIT_SECONDS", 6)
+    result = {"tokens": 0, "review_tokens": 0, "proposals": 0, "accepted": 0, "reviews_unfinished": 0}
+    original = echo.handle
+
+    def always_running(request):
+        if request.url.path.endswith("/reviews"):
+            return echo._ok({"reviews": [{"status": "running", "usage": None}]})
+        return original(request)
+
+    with httpx.Client(base_url="http://echo", transport=httpx.MockTransport(always_running)) as client:
+        learning.review_and_accept(client, "ws0", "chat", result, sleep=lambda s: None)
+    assert result["reviews_unfinished"] == 1 and echo.accepted == []
+
+
+def test_a_trial_with_review_reviews_each_teaching_chat(monkeypatch):
+    monkeypatch.setattr(learning.time, "sleep", lambda s: None)
+    echo = ReviewingEcho(_agent)
+    with echo.client() as client:
+        result = learning.run_trial(client, SCENARIO, 1, "c", "m", "judge-m", "low", review=True)
+    assert result["error"] is None and result["proposals"] == len(SCENARIO.teach)

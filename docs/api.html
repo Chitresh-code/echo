@@ -91,6 +91,7 @@ curl -b "$ECHO" http://localhost:8000/api/auth/me</code></pre>
         <li><code>GET /api/agents/{id}/skills</code> lists its skills with their description and <code>status</code>: <code>ok</code>, <code>warning</code> or <code>skipped</code>, with the <code>problem</code>.</li>
         <li><code>GET /api/agents/{id}/notes</code> lists its notes, newest first, and <code>DELETE /api/agents/{id}/notes/{name}</code> forgets one. A missing note answers <code>note_not_found</code>.</li>
         <li><code>GET /api/agents/{id}/usage</code> returns <code>used_bytes</code> and <code>limit_bytes</code> for its files and home.</li>
+        <li><code>PATCH /api/agents/{id}</code> also takes <code>reviewer</code>, <code>{"credential_id", "model", "effort"}</code> with <code>effort</code> <code>high</code> unless given, the key and model that review its chats (see <a href="#learning">Reviews and proposals</a>), or <code>null</code> to review with the key and model of each chat's last reply. A key that is not yours answers <code>reviewer_invalid</code>. <code>auto_accept_notes</code> set to <code>true</code> keeps proposed notes without asking you.</li>
         <li><code>DELETE /api/agents/{id}</code> deletes the agent with its files, skills, notes and chats, for good.</li>
       </ul>
       <p>Someone else's agent answers <code>agent_not_found</code>, the same as one that does not exist.</p>
@@ -166,10 +167,30 @@ curl -b "$ECHO" http://localhost:8000/api/auth/me</code></pre>
         <dt><code>mcp_server_error</code></dt><dd>The server could not be reached or did not answer as an MCP server. The details are in Echo's log.</dd>
       </dl>
 
+      <h2 id="learning">Reviews and proposals</h2>
+      <p>When a chat has been quiet for 10 minutes after a reply, Echo reviews its new turns with one model call and may propose up to three changes to what the workspace keeps: a note, a skill or <code>AGENTS.md</code>. A chat with no correction, confirmation, fix after a failure, edit of the agent's file or repeated request is skipped without a call. Nothing changes until you accept a proposal. Every path below starts with <code>/api/agents/{id}</code>.</p>
+      <ul>
+        <li><code>GET /proposals</code> lists open proposals, newest first; <code>?status=accepted</code> or <code>rejected</code> lists those instead. Each has <code>op</code> (<code>add</code>, <code>update</code>, <code>merge</code> or <code>retire</code>), <code>kind</code> (<code>note</code>, <code>skill</code> or <code>agents_md</code>), <code>target</code>, <code>sources</code> (the items a merge folds in), <code>content</code> (<code>{"text"}</code>, <code>{"files"}</code> for a skill, or <code>null</code> to retire), <code>problem</code>, <code>expected</code>, <code>trigger</code>, the <code>quote</code> from your message it rests on, and <code>tainted</code>, true when the chat read something from outside the workspace.</li>
+        <li><code>GET /proposals/{proposal_id}</code> adds <code>current</code>, what the target holds now, and <code>stale</code>, true when something it changes was edited since it was made.</li>
+        <li><code>POST /proposals/{proposal_id}/accept</code> with <code>{}</code> makes the change, or with <code>{"content": {...}}</code> makes your edited version of it, checked by the same rules. It answers the ledger entry. Skills and <code>AGENTS.md</code> are committed on their own as "Echo learned: update release-notes (ledger …)"; a note's earlier text is kept in the entry's <code>before</code>.</li>
+        <li><code>POST /proposals/{proposal_id}/reject</code> with <code>{"reason": "..."}</code> (1 to 300 characters) turns it down. Every later review of the workspace reads your reasons.</li>
+        <li><code>GET /write-policy</code> lists those reasons and <code>DELETE /write-policy/{entry_id}</code> stops reviews from reading one.</li>
+        <li><code>GET /ledger</code> lists every change kept from a proposal, newest first, with who accepted it (<code>user</code> or <code>auto</code>).</li>
+        <li><code>GET /reviews?chat_id=...</code> lists reviews with their <code>status</code> (<code>due</code>, <code>running</code>, <code>skipped</code>, <code>done</code> or <code>failed</code>), what triggered them, the proposals the checks dropped and why, and <code>error</code>, which says why a review failed or is waiting.</li>
+        <li><code>POST /chats/{chat_id}/review</code> reviews a chat now instead of waiting, answering 202 with the review.</li>
+      </ul>
+      <p>A review uses the workspace's <code>reviewer</code> setting, or else the key and model of the chat's last reply. It is retried once 10 minutes after a provider error. At most 30 reviews start per workspace a day; past that a review waits an hour, saying so in its <code>error</code>. Its cost is in your usage under the workspace.</p>
+      <dl class="codes">
+        <dt><code>proposal_stale</code></dt><dd>Something the proposal changes was edited since (409). Reject it, or accept it with content written against the current text.</dd>
+        <dt><code>proposal_decided</code></dt><dd>It was already accepted or rejected (409).</dd>
+        <dt><code>proposal_invalid</code></dt><dd>Your edited content breaks a rule, such as a size limit or a skill that would not load (422). The message says which.</dd>
+        <dt><code>nothing_to_review</code></dt><dd>Every finished turn of the chat was already reviewed (409).</dd>
+      </dl>
+
       <h2 id="usage">Usage</h2>
       <p><code>GET /api/usage?start=2026-11-01&amp;end=2026-11-30&amp;tz=Europe/Berlin</code> reports your usage over the whole days from <code>start</code> to <code>end</code> (at most 366) in the IANA time zone <code>tz</code> (UTC when left out). An unknown zone answers <code>usage_timezone_invalid</code> and a reversed or too long range <code>usage_range_invalid</code>. Money is in integer millionths of a US dollar (<code>cost_micros</code>), estimated from public list prices.</p>
       <ul>
-        <li><code>totals</code>: <code>cost_micros</code>, the four token counts, <code>turns</code>, and <code>unpriced_tokens</code>, the tokens of models with no known price, which are left out of the cost.</li>
+        <li><code>totals</code>: <code>cost_micros</code>, the four token counts, <code>turns</code> (replies; a review's cost counts but it is not a turn), and <code>unpriced_tokens</code>, the tokens of models with no known price, which are left out of the cost.</li>
         <li><code>days</code>: one <code>{date, cost_micros, tokens}</code> per day of the range, zero on days without usage.</li>
         <li><code>workspaces</code>, <code>models</code> and <code>keys</code>: <code>{id, name, provider, cost_micros, tokens, turns, unpriced_tokens}</code>, most expensive first. <code>name</code> is <code>null</code> for a deleted workspace or key, and a model's <code>id</code> is <code>provider/model</code>.</li>
         <li><code>prices</code>: <code>{source, fetched}</code>, where the price list came from and when.</li>

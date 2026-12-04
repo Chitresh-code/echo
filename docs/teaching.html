@@ -43,7 +43,7 @@
     <article>
       <p class="crumb">Using Echo</p>
       <h1>Teaching your agent</h1>
-      <p class="lede">An agent keeps what you ask it to keep: a skill, a note or the workspace's house rules. You can read, change or remove anything it learned.</p>
+      <p class="lede">An agent keeps what you ask it to keep, and what you accept from Echo's proposals: a skill, a note or the workspace's house rules. You can read, change or remove anything it learned.</p>
 
       <h2 id="skills">Ask it to make a skill</h2>
       <p>When you have corrected the agent or shown it how you want something done, tell it to remember that, for example "save this as a skill" or "remember this for next time". It saves the steps as a <b>skill</b>: a file called <code>SKILL.md</code>, plus any scripts it needs, in a folder of its own under <code>.agent/skills/</code> in the workspace. From your next message it uses the skill whenever the task fits.</p>
@@ -117,6 +117,10 @@
         <figcaption class="mock-caption">The bin button on a note asks whether to forget it.</figcaption>
       </figure>
       <p>Click the bin on a note, then <b>Forget</b>, and the note is deleted for good: the agent no longer remembers it. <b>Keep</b> leaves it as it is.</p>
+
+      <h2 id="reviews">What Echo proposes to keep</h2>
+      <p>Echo also looks for lessons you did not ask it to save. When a chat has been quiet for 10 minutes, a reviewer reads its new messages. If you corrected the agent, confirmed an approach, edited a file it wrote, or it fixed something that had failed, the reviewer may propose up to three changes: a new or updated note, a skill or a change to <code>AGENTS.md</code>. Each proposal says what problem it solves, what the agent will do differently, and quotes your words it rests on; a proposal that cannot quote you is thrown out. Nothing is kept until you accept it, and when you turn one down, your reason is read by every later review. You can also have proposed notes kept without asking, except from chats where the agent read something from outside the workspace.</p>
+      <p>Proposals are available through the API for now, see <a href="api.html#learning">Reviews and proposals</a>. A review is one call to the model of the chat's last reply, or the reviewer model you set for the workspace, and its cost shows in your usage.</p>
 
       <h2 id="agents-md">House rules for the workspace</h2>
       <p>For conventions about the workspace itself, such as how to run things or where files go, put an <code>AGENTS.md</code> file at the root of the workspace. The agent reads it at the start of every message. Edit it yourself, or ask the agent to add something to it.</p>

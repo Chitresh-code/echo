@@ -1,6 +1,7 @@
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, StringConstraints
+from strands_harness.types.agent import Effort
 
 from core.db import UtcDateTime
 
@@ -9,6 +10,16 @@ MAX_FILE_BYTES = 5 * 1024 * 1024
 
 
 ApprovalMode = Literal["ask", "yolo"]
+
+
+class Reviewer(BaseModel):
+    """The key and model that review this workspace's chats for what it should learn."""
+
+    # One of your keys from GET /api/credentials.
+    credential_id: str = Field(min_length=1, max_length=64)
+    # A model id the key can use, as GET /api/credentials/{id}/models lists it.
+    model: str = Field(min_length=1, max_length=200, pattern=r"^\S+$")
+    effort: Effort = "high"
 
 
 class Agent(BaseModel):
@@ -20,6 +31,10 @@ class Agent(BaseModel):
     last_used_at: UtcDateTime | None
     # "ask" shows the user each call that changes something before it runs; "yolo" runs every call.
     approval_mode: ApprovalMode = "ask"
+    # Null: each review uses the key and model of the chat's last turn, at high effort.
+    reviewer: Reviewer | None = None
+    # Note proposals from chats that read nothing from outside the workspace are accepted without asking.
+    auto_accept_notes: bool = False
 
 
 # Plain text, shown as text: trimmed so a name of only spaces is refused.
@@ -42,6 +57,9 @@ class AgentUpdate(BaseModel):
     name: Name | None = None
     job: Job | None = None
     approval_mode: ApprovalMode | None = None
+    # Send null to go back to the chat's own model.
+    reviewer: Reviewer | None = None
+    auto_accept_notes: bool | None = None
 
 
 class TreeEntry(BaseModel):

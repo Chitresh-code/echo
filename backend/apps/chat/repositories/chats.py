@@ -29,6 +29,7 @@ turns = sa.Table(
     sa.Column("status", sa.String),
     sa.Column("usage", sa.JSON),
     sa.Column("truncated", sa.Boolean),
+    sa.Column("credential_id", sa.String),
     sa.Column("started_at", sa.DateTime(timezone=True)),
     sa.Column("ended_at", sa.DateTime(timezone=True)),
 )

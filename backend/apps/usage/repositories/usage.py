@@ -24,6 +24,8 @@ usage = sa.Table(
     sa.Column("calls", sa.Integer),
     sa.Column("cost_micros", sa.BigInteger),
     sa.Column("at", sa.DateTime(timezone=True)),
+    # "turn", or "review" for a reviewer's call, whose turn_id holds the review's id.
+    sa.Column("kind", sa.String),
 )
 
 

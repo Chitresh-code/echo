@@ -10,11 +10,11 @@ from tests.helpers.accounts import _run, add_key, own, sign_in_as
 WS = "a" * 32
 
 
-def add(client, user, at, *, agent=WS, key=None, model="claude-haiku-5-5", cost=100, tokens=10, turn=None):
+def add(client, user, at, *, agent=WS, key=None, model="claude-haiku-5-5", cost=100, tokens=10, turn=None, kind="turn"):
     row = {
         "id": uuid.uuid4().hex, "user_id": user, "agent_id": agent, "chat_id": "c" * 32, "turn_id": turn or uuid.uuid4().hex,
         "credential_id": key, "provider": "anthropic", "model": model, "input_tokens": tokens, "output_tokens": 0,
-        "cache_read_tokens": 0, "cache_write_tokens": 0, "calls": 1, "cost_micros": cost, "at": at,
+        "cache_read_tokens": 0, "cache_write_tokens": 0, "calls": 1, "cost_micros": cost, "at": at, "kind": kind,
     }
 
     async def work(db):
@@ -90,3 +90,11 @@ def test_bad_ranges_and_zones_are_400(app_client, params, code):
 
 def test_needs_a_signed_in_user(app_client):
     assert get(app_client).status_code == 401
+
+
+def test_a_reviews_cost_counts_but_is_not_a_turn(app_client):
+    user = sign_in_as(app_client)
+    add(app_client, user, datetime(2026, 11, 5, tzinfo=UTC))
+    add(app_client, user, datetime(2026, 11, 5, tzinfo=UTC), cost=50, kind="review")
+    totals = get(app_client).json()["data"]["totals"]
+    assert totals["cost_micros"] == 150 and totals["turns"] == 1

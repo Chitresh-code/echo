@@ -10,7 +10,7 @@ import threading
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from strands import Agent
 
@@ -22,6 +22,7 @@ from apps.chat.services.delegation import Delegation
 from apps.chat.services.recorder import Writer
 from apps.chat.services.signals import TurnSignals
 from apps.chat.services.sse import done_data, message, parse, to_sse
+from apps.learning.repositories import learning
 from apps.mcp.services import mcp_service
 from apps.mcp.services.connect import TurnMcp
 from apps.usage.repositories import usage as ledger
@@ -294,7 +295,7 @@ def start_turn(
     turn.overlapped = turn.overlapped or overlapped
     _live[turn.id] = turn
     _running[user_id] = _running.get(user_id, 0) + 1
-    row = {"id": turn.id, "agent_id": agent_id, "chat_id": chat_id, "prompt": prompt, "model": model, "effort": effort, "started_at": now}
+    row = {"id": turn.id, "agent_id": agent_id, "chat_id": chat_id, "prompt": prompt, "model": model, "effort": effort, "credential_id": credential_id, "started_at": now}
     writer.put(lambda db: chats.seen(db, agent_id, chat_id, title, now))
     writer.put(lambda db: chats.add_turn(db, row))
     queue: asyncio.Queue = asyncio.Queue()
@@ -411,6 +412,10 @@ async def _pump(
                     logger.warning("Could not record the turn's signals", exc_info=True)
             status, usage, truncated, at = turn.status, turn.usage, turn.truncated, turn.ended_at
             writer.put(lambda db: chats.end_turn(db, turn.id, status, usage, truncated, at), then=lambda: _live.pop(turn.id, None))
+            if quiet := get_settings().review_quiet_seconds:
+                # The chat's review waits for it to go quiet; each turn pushes it back.
+                due = at + timedelta(seconds=quiet)
+                writer.put(lambda db: learning.mark_due(db, turn.agent_id, turn.chat_id, turn.id, due, at))
 
 
 async def _signals_row(

@@ -36,14 +36,14 @@ AGENTS_MD = "AGENTS.md"
 _NO_GIT, _NO_CHANGE = 3, 4
 
 
-def _folded(text: str) -> str:
+def folded(text: str) -> str:
     return " ".join(text.split()).casefold()
 
 
 def check_request(request: str, prompt: str) -> None:
     if not REQUEST_MIN <= len(request.strip()) <= REQUEST_MAX:
         raise ValueError(f"`request` must be the user's words asking for this, {REQUEST_MIN} to {REQUEST_MAX} characters.")
-    if _folded(request) not in _folded(prompt):
+    if folded(request) not in folded(prompt):
         raise ValueError(
             "`request` is not in the user's message of this turn. Quote their words exactly. Only save what the user asked "
             "for in this message; anything else is not saved."
@@ -78,7 +78,7 @@ def check_skill(name: str, files: dict[str, str]) -> dict[str, str]:
     return paths
 
 
-async def _commit(settings: Settings, workspace_id: str, paths: list[str], message: str) -> str:
+async def commit_paths(settings: Settings, workspace_id: str, paths: list[str], message: str) -> str:
     """Commits exactly `paths`, leaving whatever else the user staged as it was. Hooks are off so a
     hook in the workspace does not run on Echo's commit, and the jail keeps the learned files
     read-only, since a clean filter the agent wrote into .git/config would run here too."""
@@ -152,6 +152,6 @@ def remember_tool(settings: Settings, workspace_id: str, store: FileMemoryStore,
                 raise ValueError(f"{path} could not be saved: {error.message}{done}") from None
             saved.append(path)
         signals.remembered_item(kind, name)
-        return await _commit(settings, workspace_id, list(files), message)
+        return await commit_paths(settings, workspace_id, list(files), message)
 
     return remember

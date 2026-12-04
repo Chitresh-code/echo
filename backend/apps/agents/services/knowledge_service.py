@@ -56,7 +56,8 @@ def check_skill(folder: str, content: str | None) -> tuple[str, str, str | None]
     return "ok", skill.description, None
 
 
-async def list_skills(settings: Settings, agent_id: str) -> Skills:
+async def read_skills(settings: Settings, agent_id: str) -> tuple[dict[str, str | None], bool]:
+    """Each skill folder's SKILL.md (None when it has none), and whether there were more folders."""
     sandbox = RunnerSandbox(check_agent_id(agent_id), settings.runner_socket, settings.command_timeout)
     result = await sandbox.execute(_LIST_SKILLS)
     if result.exit_code != 0:
@@ -64,11 +65,16 @@ async def list_skills(settings: Settings, agent_id: str) -> Skills:
         raise AppError(500, "command_failed", "The workspace could not list its skills.")
     fields = result.stdout.split("\0")
     records = [fields[i : i + 3] for i in range(0, len(fields) - 2, 3)]
+    return {folder: content if has_file == "1" else None for folder, has_file, content in records[:MAX_SKILLS]}, len(records) > MAX_SKILLS
+
+
+async def list_skills(settings: Settings, agent_id: str) -> Skills:
+    found, truncated = await read_skills(settings, agent_id)
     skills = []
-    for folder, has_file, content in records[:MAX_SKILLS]:
-        status, description, problem = check_skill(folder, content if has_file == "1" else None)
+    for folder, content in found.items():
+        status, description, problem = check_skill(folder, content)
         skills.append(Skill(name=folder, description=description, path=f"{SKILLS_DIR}/{folder}/SKILL.md", status=status, problem=problem))
-    return Skills(skills=skills, truncated=len(records) > MAX_SKILLS)
+    return Skills(skills=skills, truncated=truncated)
 
 
 def _notes_dir(settings: Settings, agent_id: str) -> Path:
@@ -86,6 +92,24 @@ def list_notes(settings: Settings, agent_id: str) -> list[Note]:
         Note(name=p.stem, text=p.read_text(errors="replace"), updated_at=datetime.fromtimestamp(p.stat().st_mtime, UTC))
         for p in _note_files(settings, agent_id)[:MAX_NOTES]
     ]
+
+
+def read_note(settings: Settings, agent_id: str, name: str) -> str | None:
+    match = next((p for p in _note_files(settings, agent_id) if p.stem == name), None)
+    return match.read_text(errors="replace") if match else None
+
+
+def write_note(settings: Settings, agent_id: str, name: str, text: str) -> None:
+    """Replaces or creates the note. `name` must already be a safe file stem (a note name as listed,
+    or one made by slugging a title), which the caller checks."""
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,99}", name) or ".." in name:
+        raise AppError(400, "note_invalid", "A note's name is lowercase letters, digits and hyphens.")
+    folder = _notes_dir(settings, agent_id)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{name}.md"
+    if path.is_symlink():
+        raise AppError(400, "note_invalid", "This note cannot be written.")
+    path.write_text(text)
 
 
 def delete_note(settings: Settings, agent_id: str, name: str) -> None:

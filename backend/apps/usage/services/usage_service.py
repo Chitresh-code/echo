@@ -41,7 +41,9 @@ def _shares(rows: list[dict], key, names: dict[str, str], provider=None) -> list
     for row in rows:
         group = groups[key(row)]
         group["tokens"] += _tokens(row)
-        group["turns"].add(row["turn_id"])
+        # A review's cost counts here but it is not a turn.
+        if row["kind"] == "turn":
+            group["turns"].add(row["turn_id"])
         if row["cost_micros"] is None:
             group["unpriced_tokens"] += _tokens(row)
         else:
@@ -81,7 +83,7 @@ async def report(db: AsyncSession, user_id: str, start: date, end: date, tz: str
         totals=Totals(
             cost_micros=sum(r["cost_micros"] for r in priced),
             **{k: sum(r[k] for r in rows) for k in TOKENS},
-            turns=len({r["turn_id"] for r in rows}),
+            turns=len({r["turn_id"] for r in rows if r["kind"] == "turn"}),
             unpriced_tokens=sum(_tokens(r) for r in rows if r["cost_micros"] is None),
         ),
         days=[Day(date=d, cost_micros=c, tokens=t) for d, (c, t) in by_day.items()],

@@ -40,15 +40,18 @@ class Settings:
     # Where previews of the agents' dev servers are served, as scheme://domain[:port], each agent and
     # port on its own subdomain. None turns previews off.
     preview_url: str | None = None
+    # How long a chat stays quiet after a turn before its review runs. 0 turns automatic reviews off;
+    # a review asked for through the API still runs.
+    review_quiet_seconds: int = 600
 
 
-def _positive_int(env: Mapping[str, str], name: str, default: int) -> int:
+def _positive_int(env: Mapping[str, str], name: str, default: int, allow_zero: bool = False) -> int:
     raw = env.get(name, str(default))
     try:
         value = int(raw)
     except ValueError:
         raise ConfigError(f"{name} must be a whole number of seconds, got {raw!r}") from None
-    if value <= 0:
+    if value < 0 or (value == 0 and not allow_zero):
         raise ConfigError(f"{name} must be greater than zero, got {value}")
     return value
 
@@ -130,6 +133,7 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         max_agents=_positive_int(env, "ECHO_MAX_AGENTS", 50),
         max_running_turns=_positive_int(env, "ECHO_MAX_RUNNING_TURNS", 2),
         preview_url=_preview_url(env, public_url),
+        review_quiet_seconds=_positive_int(env, "ECHO_REVIEW_QUIET_SECONDS", 600, allow_zero=True),
     )
 
 

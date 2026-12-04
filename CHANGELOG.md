@@ -8,6 +8,18 @@ Every change adds a line under the current version heading (the newest one, mark
 
 Until the first public release the major version stays 0. Each feature gets its own minor version (0.6.0, 0.7.0), and a fix shipped on its own between features gets the next patch version (0.6.1). When a version is finished, replace "in progress" with the date, set `version` in `backend/pyproject.toml` and `web/package.json` to it, and open the next heading above it marked "in progress" when work on the next one starts.
 
+## 0.20.0 (in progress)
+
+### Added
+- A reviewer that looks for what a workspace should keep after a chat goes quiet (10 minutes after its last reply, set with `ECHO_REVIEW_QUIET_SECONDS`, 0 to turn it off). Code first looks for a reason to review: a correction or confirmation after the agent used tools, an edit you made to a file the agent wrote, a fix after a failure, or a first message much like another chat's. A chat with none is skipped without a model call. Otherwise one model call with no tools reads the new turns, with earlier ones for context, and may propose up to three changes to notes, skills or `AGENTS.md`: add, update, merge or retire. A proposal is kept only if it quotes your own words from the chat, names a reason code found, fits the same limits as `remember`, and its targets exist (or, to add, do not). Proposals the checks drop are listed on the review with why.
+- Proposals change nothing until accepted. `GET /api/agents/{id}/proposals` lists them, and accepting one (as it is, or with your edited content checked by the same rules) applies it and records it in the workspace's ledger. A proposal whose target was edited since it was made is refused as stale instead of overwriting the newer text. Skills and `AGENTS.md` are committed as "Echo learned: ..." and a note's earlier text is kept in the ledger entry. Rejecting one needs a reason, which every later review of the workspace reads; `GET /write-policy` lists the reasons and `DELETE` removes one. `GET /reviews` shows each review's state and `POST /chats/{chat_id}/review` reviews a chat now. Reviews and proposals are API only for now.
+- A workspace's `reviewer` setting picks the key, model and effort reviews use; without it a review uses the key and model of the chat's last reply. `auto_accept_notes` keeps proposed notes (add, update, retire) without asking, never from a chat that read outside content.
+- Reviews run in the api process, at most two at once and 30 a day per workspace, retried once 10 minutes after a provider error. A review that was running when the api stopped runs again at the next start. Each turn now records the key it used. Run migration `0009`.
+- `evals.learning` reviews each teaching chat and accepts every proposal by default (`--no-review` to measure the agent alone), and reports proposals and review tokens per trial.
+
+### Changed
+- A review's model calls are in your usage under the workspace, model and key, with usage rows of kind `review`. They count toward cost and tokens but not toward replies (`turns`).
+
 ## 0.19.1 (2026-12-04)
 
 ### Security

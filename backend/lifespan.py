@@ -10,6 +10,7 @@ from apps.chat.repositories import chats
 from apps.chat.services import turn_service
 from apps.chat.services.legacy_import import import_older_chats
 from apps.chat.services.recorder import Writer
+from apps.learning.services import scheduler
 from apps.usage.services import tracing
 from core.config import get_settings
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -51,9 +52,12 @@ async def lifespan(app: FastAPI):
         logger.info("Imported %s chats from before chats were stored", imported)
     app.state.chat_writer = Writer(app.state.db_engine)
     app.state.chat_writer.start()
+    reviews = asyncio.create_task(scheduler.loop(settings, app.state.db_engine))
     try:
         yield
     finally:
+        # A review cut off here is running in the database and runs again at the next start.
+        reviews.cancel()
         # Turns first, so their interrupted state is queued before the writer drains.
         await turn_service.shutdown()
         await app.state.chat_writer.stop()

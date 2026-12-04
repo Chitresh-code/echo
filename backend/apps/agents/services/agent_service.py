@@ -35,6 +35,7 @@ from apps.agents.repositories import agents
 from apps.agents.services.git_status import parse_porcelain
 from apps.agents.services.paths import check_agent_id, safe_relpath
 from apps.chat.services import approvals, turn_service
+from apps.credentials.repositories import credentials
 from core.config import Settings
 from core.errors import AppError
 from sandbox import processes
@@ -128,6 +129,12 @@ async def stop_process(settings: Settings, agent_id: str, name: str) -> Process:
 
 async def update_agent(db: AsyncSession, owner_id: str, agent_id: str, change: AgentUpdate) -> Agent:
     fields = change.model_dump(exclude_none=True)
+    # null is a value here: it clears the reviewer.
+    if "reviewer" in change.model_fields_set:
+        # shortcut: the model is not checked against the key's list (a provider call), a wrong one fails the review with the provider's message.
+        if change.reviewer is not None and await credentials.get(db, change.reviewer.credential_id, owner_id) is None:
+            raise AppError(422, "reviewer_invalid", "The reviewer's key is not one of your keys. Pick one from your keys.")
+        fields["reviewer"] = change.reviewer.model_dump() if change.reviewer else None
     if fields:
         await agents.update(db, agent_id, owner_id, fields)
         await db.commit()
