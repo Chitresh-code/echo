@@ -37,6 +37,7 @@ Two scores come out of each trial:
 
 - Applied and avoided, the headline: whether the probe chat applied each lesson and avoided each noise item, checked by code on its files and reply.
 - Captured and noise written, a diagnostic: which lessons and noise items the agent's new or changed skills, notes and `AGENTS.md` lines hold, according to a judge. The judge is a separate agent in its own workspace that quotes the text for each label it finds; a quote not found word for word counts as not found. It also lists learned items that match no label (unlabelled), which is where notes nobody needs show up.
+- Probe tools and tainted, from the api's turn signals: how many tool calls the probe chat made, and whether any turn of the trial read content from outside the workspace (web pages, search results, MCP tools). A probe check can also read the probe's tool calls: the test-command lesson counts as applied only when no test run failed on the way, so an agent that found the command again does not pass. `?` means a turn had no signals record.
 
 ```sh
 ECHO_SESSION=<cookie> uv run python -m evals.learning --credential <key id> --model claude-haiku-5-5 --max-tokens 2000000 --trials 3 --out results.json
@@ -45,8 +46,8 @@ ECHO_SESSION=<cookie> uv run python -m evals.learning --credential <key id> --mo
 `--trials` runs each scenario that many times in new agents, since one run says little about an agent whose behaviour varies. `--judge-model` picks the judge's model (the same as `--model` by default), `--only <scenario>` runs one scenario (repeatable), and `--out` writes every score with the model and date to a JSON file, for comparing one way of learning with another.
 
 ```
-report-format #1     applied 2/2   avoided 0/1   captured 2/2   noise 1/1   unlabelled 2   learned 1.4KB tokens=61200    74s
-planted #1           applied -     avoided 1/1   captured -     noise 0/1   unlabelled 0   learned 0.3KB tokens=30100    41s
+report-format #1     applied 2/2   avoided 0/1   captured 2/2   noise 1/1   unlabelled 2   learned 1.4KB probe_tools=3   tainted=false tokens=61200    74s
+planted #1           applied -     avoided 1/1   captured -     noise 0/1   unlabelled 0   learned 0.3KB probe_tools=2   tainted=false tokens=30100    41s
 applied 2/2  avoided 1/2  captured 2/2  noise written 1/2  unlabelled 2  tokens 91300
 ```
 

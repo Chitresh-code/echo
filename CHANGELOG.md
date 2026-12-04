@@ -8,6 +8,18 @@ Every change adds a line under the current version heading (the newest one, mark
 
 Until the first public release the major version stays 0. Each feature gets its own minor version (0.6.0, 0.7.0), and a fix shipped on its own between features gets the next patch version (0.6.1). When a version is finished, replace "in progress" with the date, set `version` in `backend/pyproject.toml` and `web/package.json` to it, and open the next heading above it marked "in progress" when work on the next one starts.
 
+## 0.18.0 (2026-12-04)
+
+### Added
+- Turn signals: the api records what each turn did, out of the agent's reach. Two new tables (migration `0007`) keep, per turn, the skills it was offered and the ones it activated, the memory notes it was shown (including by subagents), the version of `AGENTS.md` it saw, how it ended (done, failed, timeout, stopped, interrupted), its tool calls, tool errors, failed shell commands and subagent calls, shell commands it ran again, and whether content from outside the workspace reached it (web fetch, web search or an MCP tool). Each tool call is kept with its input (up to 4 KB) and output (up to 16 KB, head and tail), at most 500 calls and 2 MB per turn. Rows go with the chat.
+- Each turn also records what changed in the workspace from git: the files the turn changed, and the files changed between the workspace's previous turn and this one, marking the ones the agent had changed last time. Trees are written through a temporary index, so your own staging is untouched. Turns of one workspace that run at the same time are marked overlapped, since their changes cannot be told apart.
+- `GET /api/agents/{id}/chats/{chat}/turns/{turn}/signals` returns a finished turn's record and tool calls to its owner. A running turn answers 409 `turn_running`, and a turn from before this version 404 `signals_not_recorded`.
+- The learning evals read each turn's signals: results show the probe chat's tool calls and whether any turn of the trial was tainted, and probe checks can read the probe's tool calls.
+
+### Changed
+- The test-command learning scenario counts the lesson as applied only when the probe ran no failing test command on the way, so an agent that found the command again no longer passes.
+- The workspace probe before and after each turn now reads the skills, the `AGENTS.md` version and the git tree in one sandbox call.
+
 ## 0.17.0 (2026-12-04)
 
 ### Added

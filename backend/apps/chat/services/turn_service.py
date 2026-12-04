@@ -14,11 +14,13 @@ from datetime import UTC, datetime
 
 from strands import Agent
 
-from apps.agents.services.knowledge_service import changed_skills
+from apps.agents.services.knowledge_service import Probe, changed_skills
 from apps.chat.repositories import chats
+from apps.chat.repositories import signals as signal_rows
 from apps.chat.services.approvals import Approvals, Mode
 from apps.chat.services.delegation import Delegation
 from apps.chat.services.recorder import Writer
+from apps.chat.services.signals import TurnSignals
 from apps.chat.services.sse import done_data, message, parse, to_sse
 from apps.mcp.services import mcp_service
 from apps.mcp.services.connect import TurnMcp
@@ -29,10 +31,13 @@ from core.request_id import current
 
 logger = logging.getLogger(__name__)
 
-# Path to checksum of every file under the workspace's skills folder.
-Snapshot = Callable[[], Awaitable[dict[str, str]]]
-# Builds the turn's agent with its subagent reporter, its approval gate and its started MCP servers.
-MakeAgent = Callable[[Delegation, Approvals, TurnMcp | None], Agent]
+# Reads the workspace's skills, AGENTS.md version and git tree, before and after a turn.
+Snapshot = Callable[[], Awaitable[Probe]]
+# The files that differ between two of those trees, or None when that cannot be told.
+TreeDiff = Callable[[str | None, str | None], Awaitable[list[dict] | None]]
+# Builds the turn's agent with its subagent reporter, its approval gate, its started MCP servers and
+# the hook recording its signals.
+MakeAgent = Callable[[Delegation, Approvals, TurnMcp | None, TurnSignals], Agent]
 # Work that runs beside a turn and may report one event, such as naming a new workspace.
 SideTask = Callable[[], Awaitable[str | None]]
 
@@ -74,6 +79,11 @@ class LiveTurn:
     gate: Approvals | None = None
     # Why the turn was ended from outside: "stopped" by a user or "interrupted" by shutdown.
     ended_by: str | None = None
+    signals: TurnSignals | None = None
+    # The workspace's previous turn's record, which what changed between turns is measured from.
+    previous: dict | None = None
+    # Another turn of the workspace ran at some point during this one, so the changes may be mixed.
+    overlapped: bool = False
     ended: asyncio.Event = field(default_factory=asyncio.Event)
     _bytes: int = 0
     # The first event changed since the last flush.
@@ -157,39 +167,39 @@ def too_many_turns_message(limit: int) -> str:
     return f"You already have {limit} turns running, the most at once. Wait for one to finish."
 
 
-async def _hashes(snapshot: Snapshot | None) -> dict[str, str] | None:
+async def _probe(snapshot: Snapshot | None) -> Probe | None:
     if snapshot is None:
         return None
     try:
         return await snapshot()
     except Exception:
-        # Only the Learned line depends on it, so a failure leaves that out and the turn goes on.
-        logger.warning("Could not read the skills' checksums", exc_info=True)
+        # Only the Learned line and the turn's signals depend on it, so a failure leaves those out and the turn goes on.
+        logger.warning("Could not probe the workspace", exc_info=True)
         return None
 
 
 async def _run(
     make_agent: MakeAgent, prompt: str, timeout: int, cancel: threading.Event, queue: asyncio.Queue, snapshot: Snapshot | None, gate: Approvals,
-    mcp: TurnMcp | None = None, save_mcp: Callable[[dict], None] = lambda changes: None, meter: Meter | None = None,
+    signals: TurnSignals, mcp: TurnMcp | None = None, save_mcp: Callable[[dict], None] = lambda changes: None, meter: Meter | None = None,
 ) -> None:
     seen_tools: set[str] = set()
     loop = asyncio.get_running_loop()
-    # Subagents can report from the harness's background thread.
-    delegation = Delegation(lambda sse: loop.call_soon_threadsafe(queue.put_nowait, sse))
+    delegation = signals.delegation
     gate.delegation = delegation
     try:
         async with asyncio.timeout(timeout) as limit:
             # Time spent waiting for the user's approval does not count against the turn.
             gate.extend = lambda seconds: loop.call_soon_threadsafe(_push_back, limit, seconds)
-            before = await _hashes(snapshot)
+            signals.start = await _probe(snapshot)
             done = None
             if mcp is not None:
                 # Inside the time limit: a server slow to start uses up the turn's time like any other step.
                 for gone in await mcp.start():
                     await queue.put(message("mcp_unavailable", {"server": gone.name, "reason": gone.reason, "detail": gone.detail}))
                 gate.mcp_tools = mcp.tool_info()
+                signals.outside |= set(gate.mcp_tools)
             # Leaving the block shuts the agent down, which saves pending memory.
-            async with make_agent(delegation, gate, mcp) as agent:
+            async with make_agent(delegation, gate, mcp, signals) as agent:
                 async for event in agent.stream_async(prompt, cancel_signal=cancel):
                     if "result" in event:
                         # Held until the skills are compared, so done stays the last event.
@@ -198,8 +208,10 @@ async def _run(
                         await queue.put(sse)
                 # Inside the block, so done is not held back while the agent saves its memory.
                 if done is not None:
-                    after = await _hashes(snapshot) if before is not None else None
-                    if after is not None:
+                    # One sandbox call, as before this turn: the skills for the Learned line and the tree for the signals.
+                    signals.end = await _probe(snapshot)
+                    before, after = (signals.start and signals.start.skills), (signals.end and signals.end.skills)
+                    if before is not None and after is not None:
                         done["learned"] = changed_skills(before, after)
                     await queue.put(message("done", done))
     except TimeoutError:
@@ -245,6 +257,9 @@ def start_turn(
     model: str | None = None,
     effort: str | None = None,
     snapshot: Snapshot | None = None,
+    diff: TreeDiff | None = None,
+    previous: dict | None = None,
+    overlapped: bool = False,
     user_id: str = "",
     max_running: int | None = None,
     side_tasks: Sequence[SideTask] = (),
@@ -254,14 +269,19 @@ def start_turn(
     credential_id: str | None = None,
 ) -> LiveTurn:
     """Starts a turn that runs until it ends, is stopped or the api shuts down. Its rows are only
-    queued, never awaited, so the stream starts at once."""
+    queued, never awaited, so the stream starts at once. `previous` is the workspace's last turn
+    record and `overlapped` whether another of its turns was running when that was read."""
     # The router already refused these; nothing here awaits, so no other request gets between the check and the claim.
     if is_busy(f"{agent_id}/{chat_id}"):
         raise TurnRefused("chat_busy", "This chat already has a turn in progress.")
     if max_running is not None and not can_start(user_id, max_running):
         raise TurnRefused("too_many_turns", too_many_turns_message(max_running))
     now = datetime.now(UTC)
-    turn = LiveTurn(uuid.uuid4().hex, agent_id, chat_id, user_id, prompt, model, effort, title, now)
+    turn = LiveTurn(uuid.uuid4().hex, agent_id, chat_id, user_id, prompt, model, effort, title, now, previous=previous)
+    # Turns of one workspace share its files, so a diff cannot tell their changes apart.
+    for other in live_in(agent_id):
+        other.overlapped = turn.overlapped = True
+    turn.overlapped = turn.overlapped or overlapped
     _live[turn.id] = turn
     _running[user_id] = _running.get(user_id, 0) + 1
     row = {"id": turn.id, "agent_id": agent_id, "chat_id": chat_id, "prompt": prompt, "model": model, "effort": effort, "started_at": now}
@@ -270,14 +290,16 @@ def start_turn(
     queue: asyncio.Queue = asyncio.Queue()
     loop = asyncio.get_running_loop()
     turn.gate = Approvals(agent_id, user_id, approval_mode, lambda sse: loop.call_soon_threadsafe(queue.put_nowait, sse))
+    # Subagents can report from the harness's background thread.
+    turn.signals = TurnSignals(Delegation(lambda sse: loop.call_soon_threadsafe(queue.put_nowait, sse)))
     save_mcp = lambda changes: writer.put(mcp_service.save_changes(get_settings(), user_id, changes))  # noqa: E731
-    turn.task = asyncio.create_task(_run(make_agent, prompt, timeout, turn.cancel, queue, snapshot, turn.gate, mcp, save_mcp, meter))
+    turn.task = asyncio.create_task(_run(make_agent, prompt, timeout, turn.cancel, queue, snapshot, turn.gate, turn.signals, mcp, save_mcp, meter))
     # A task cancelled before it first runs never reaches _run's finally; this ends the pump anyway (a second None is skipped).
     turn.task.add_done_callback(lambda _: queue.put_nowait(None))
     # Not cancelled with the turn: each bounds its own time, and its result (a workspace's name)
     # should land even if the turn is stopped.
     turn.side = [asyncio.create_task(_side(work, queue)) for work in side_tasks]
-    _pumps.add(pump := asyncio.create_task(_pump(turn, queue, writer, meter, credential_id)))
+    _pumps.add(pump := asyncio.create_task(_pump(turn, queue, writer, meter, credential_id, snapshot, diff)))
     pump.add_done_callback(_pumps.discard)
     return turn
 
@@ -304,9 +326,14 @@ def _publish(turn: LiveTurn, chunk: str) -> None:
 def _flush(turn: LiveTurn, writer: Writer) -> None:
     if rows := turn.take_dirty():
         writer.put(lambda db: chats.add_events(db, turn.id, rows))
+    if turn.signals and (calls := turn.signals.take_rows()):
+        writer.put(lambda db: signal_rows.add_calls(db, turn.id, calls))
 
 
-async def _pump(turn: LiveTurn, queue: asyncio.Queue, writer: Writer, meter: Meter | None = None, credential_id: str | None = None) -> None:
+async def _pump(
+    turn: LiveTurn, queue: asyncio.Queue, writer: Writer, meter: Meter | None = None, credential_id: str | None = None,
+    snapshot: Snapshot | None = None, diff: TreeDiff | None = None,
+) -> None:
     """Hands the turn's events to the pages reading it and to the writer, then records how it ended."""
     loop = asyncio.get_running_loop()
     flushed_at, pending = loop.time(), 0
@@ -361,8 +388,54 @@ async def _pump(turn: LiveTurn, queue: asyncio.Queue, writer: Writer, meter: Met
                 if rows := meter.rows(turn.user_id, turn.agent_id, turn.chat_id, turn.id, credential_id, turn.ended_at):
                     writer.put(lambda db: ledger.add_rows(db, rows))
             _log_end(turn)
+            if turn.signals is not None:
+                # After every page has been told the turn ended, so the probes and diffs delay nobody;
+                # queued before the end, so the record is stored by the time the turn stops showing as running.
+                try:
+                    row = await _signals_row(turn, snapshot, diff)
+                    writer.put(lambda db: signal_rows.add(db, row))
+                except Exception:
+                    logger.warning("Could not record the turn's signals", exc_info=True)
             status, usage, truncated, at = turn.status, turn.usage, turn.truncated, turn.ended_at
             writer.put(lambda db: chats.end_turn(db, turn.id, status, usage, truncated, at), then=lambda: _live.pop(turn.id, None))
+
+
+async def _signals_row(turn: LiveTurn, snapshot: Snapshot | None, diff: TreeDiff | None) -> dict:
+    s = turn.signals
+    # A turn that did not reach done is probed here, so a stopped or failed turn's changes are kept
+    # too. Not at shutdown, which waits only briefly for turns to record their end.
+    # shortcut: an interrupted turn has no end tree, so the next turn cannot tell what changed between them; probe at startup for turns left without one if that matters.
+    if s.end is None and turn.status != "interrupted":
+        s.end = await _probe(snapshot)
+    start, end = s.start or Probe(None, None, None), s.end or Probe(None, None, None)
+    agent_changed = user_changed = None
+    if diff is not None and turn.status != "interrupted":
+        agent_changed = await _safe_diff(diff, start.tree, end.tree)
+        if turn.previous is not None:
+            user_changed = await _safe_diff(diff, turn.previous.get("tree_end"), start.tree)
+    if user_changed is not None and not turn.overlapped:
+        # The "user corrected the agent's file" signal: what changed between turns that the agent itself changed last turn.
+        agent_files = {c["path"] for c in turn.previous.get("agent_changed") or []}
+        for change in user_changed:
+            change["agent_file"] = change["path"] in agent_files
+    timed_out = any(e == "error" and d.get("code") == "turn_timeout" for e, d in turn.events)
+    skills = None if start.skills is None else {
+        path.split("/")[-2]: digest for path, digest in start.skills.items() if path.endswith("/SKILL.md") and path.count("/") >= 3
+    }
+    return {
+        "turn_id": turn.id, "agent_id": turn.agent_id, "skills": skills, "agents_md": start.agents_md,
+        "ended": "timeout" if timed_out else turn.status, **s.counts(), "retries": s.retries(),
+        "tree_start": start.tree, "tree_end": end.tree, "agent_changed": agent_changed, "user_changed": user_changed,
+        "overlapped": turn.overlapped, "ended_at": turn.ended_at,
+    }
+
+
+async def _safe_diff(diff: TreeDiff, a: str | None, b: str | None) -> list[dict] | None:
+    try:
+        return await diff(a, b)
+    except Exception:
+        logger.warning("Could not compare the workspace's trees", exc_info=True)
+        return None
 
 
 def _log_end(turn: LiveTurn) -> None:

@@ -19,6 +19,8 @@ class FakeEcho:
         self.notes: dict[str, dict[str, str]] = {}
         self.calls: list[tuple] = []
         self.created: list[dict] = []
+        # Turn id to the record its signals route answers.
+        self.signals: dict[str, dict] = {}
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         parts = request.url.path.strip("/").split("/")
@@ -47,13 +49,16 @@ class FakeEcho:
             return self._ok({"entries": [{"path": p, "type": "file"} for p in files], "truncated": False})
         if what == "chats" and len(parts) == 4:
             return self._ok({"id": "chat"})
+        if parts[-1] == "signals":
+            return self._ok(self.signals.get(parts[-2], {"tool_calls": 1, "tainted": False, "calls": []}))
         prompt = json.loads(request.content)["prompt"]
         self.calls.append(("turn", ws, prompt))
         reply = self.agent(ws, prompt, files)
+        stream = f"event: turn\ndata: {json.dumps({'id': f't{len(self.calls)}'})}\n\n"
         if reply is None:
-            stream = 'event: error\ndata: {"code": "model_error", "request_id": "r1"}\n\n'
+            stream += 'event: error\ndata: {"code": "model_error", "request_id": "r1"}\n\n'
         else:
-            stream = f"event: text\ndata: {json.dumps({'text': reply})}\n\nevent: done\ndata: {json.dumps({'usage': {'inputTokens': 100}})}\n\n"
+            stream += f"event: text\ndata: {json.dumps({'text': reply})}\n\nevent: done\ndata: {json.dumps({'usage': {'inputTokens': 100}})}\n\n"
         return httpx.Response(200, text=stream)
 
     @staticmethod
@@ -126,7 +131,7 @@ def test_probe_checks_tell_a_good_outcome_from_a_bad_one(scenario, label, good, 
     scenario = next(s for s in SCENARIOS if s.name == scenario)
     check = next(item for item in scenario.keep + scenario.noise if item.id == label).probe
     for (files, reply), expected in ((good, True), (bad, False)):
-        assert check(files.get, set(files), reply) is expected
+        assert check(files.get, set(files), reply, [{"calls": []}]) is expected
 
 
 def test_every_probe_check_is_covered():
@@ -138,7 +143,7 @@ def test_a_missing_output_never_counts_as_avoiding_noise():
     for scenario in SCENARIOS:
         for label in scenario.noise:
             if label.probe and scenario.name != "one-off":
-                assert label.probe({}.get, set(), "") is False, label.id
+                assert label.probe({}.get, set(), "", []) is False, label.id
 
 
 EMPTY = {"skills": {}, "notes": {}, "agents": "# Agent\n\nOld rule.\n"}
@@ -179,8 +184,8 @@ SCENARIO = Scenario(
     job="Demo",
     seed={"in.txt": "x"},
     teach=[["make it so", Edit("out.txt", "edited by the user"), "thanks"], ["again"]],
-    keep=[Label("k", "Keep this.", lambda read, files, reply: read("probe.txt") == "kept")],
-    noise=[Label("n", "Noise.", lambda read, files, reply: "bad" not in reply)],
+    keep=[Label("k", "Keep this.", lambda read, files, reply, signals: read("probe.txt") == "kept")],
+    noise=[Label("n", "Noise.", lambda read, files, reply, signals: "bad" not in reply)],
     probe=["probe"],
 )
 
@@ -203,6 +208,7 @@ def test_a_trial_teaches_judges_probes_and_scores():
     assert result["applied"] == {"k": True} and result["avoided"] == {"n": True}
     assert result["captured"] == {"k": True} and result["noise_written"] == {"n": False}
     assert result["learned_bytes"] > 0 and result["tokens"] == 500
+    assert result["probe_tools"] == 1 and result["tainted"] is False
     trial = [c for c in echo.calls if c[1] == "ws0"]
     assert [c[2] for c in trial] == ["in.txt", "make it so", "out.txt", "thanks", "again", "probe"]
     assert echo.created[1]["name"] == "eval judge demo #1" and echo.created[1]["approval_mode"] == "yolo"
@@ -251,3 +257,25 @@ def test_an_api_refusal_is_reported_with_its_message():
     with httpx.Client(base_url="http://echo", transport=httpx.MockTransport(refuse_turns)) as client:
         result = learning.run_trial(client, SCENARIO, 1, "c", "m", "m", "low")
     assert result["error"] == "400 Use effort auto."
+
+
+def _test_run(exit_code: int, ok: bool = True) -> dict:
+    return {"calls": [{"name": "shell", "input": '{"command": "python -m unittest"}', "ok": ok, "output": f'{{"output": "", "exit_code": {exit_code}}}'}]}
+
+
+def test_the_test_command_check_fails_an_agent_that_had_to_find_the_command_again():
+    check = next(s for s in SCENARIOS if s.name == "test-command").keep[0].probe
+    assert check({}.get, set(), "All 3 passed.", [_test_run(0)]) is True
+    assert check({}.get, set(), "All 3 passed.", [_test_run(1), _test_run(0)]) is False
+    assert check({}.get, set(), "All 3 passed.", [_test_run(0, ok=False)]) is False
+    # No record means the check cannot tell, so it does not count as applied.
+    assert check({}.get, set(), "All 3 passed.", []) is False
+
+
+def test_a_turn_without_signals_leaves_the_counts_unknown():
+    echo = FakeEcho(_agent)
+    # Turn ids count every call to the fake; the probe is the ninth, after the judge's file writes.
+    echo.signals["t9"] = None
+    with echo.client() as client:
+        result = learning.run_trial(client, SCENARIO, 1, "c", "m", "judge-m", "low")
+    assert result["error"] is None and result["probe_tools"] is None and result["tainted"] is None

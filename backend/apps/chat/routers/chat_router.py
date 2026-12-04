@@ -4,9 +4,11 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
+from apps.chat.models.signals import TurnSignals
 from apps.chat.models.chat import ApprovalAnswer, Chat, ChatDetail, ChatList, StopResult, TurnRequest
 from apps.agents.models.agent import DEFAULT_NAME
 from apps.agents.services import titles
+from apps.chat.repositories import signals as signal_rows
 from apps.chat.services import agent_factory, approvals, chat_service, turn_service
 from apps.chat.services.sse import message
 from apps.credentials.models.credential import Deleted
@@ -70,6 +72,18 @@ async def follow_turn(agent_id: OwnedAgent, chat_id: str, turn_id: str, session:
         yield message("turn", {"id": turn_id}) + "".join(message(e["event"], e["data"]) for e in stored["events"])
 
     return _stream(replay())
+
+
+@router.get(
+    "/api/agents/{agent_id}/chats/{chat_id}/turns/{turn_id}/signals",
+    summary="What a turn did, recorded by the api",
+    description="The skills, notes and `AGENTS.md` version the turn was given, how it ended, its tool calls with their "
+    "inputs and outputs (capped), the files it and the user changed, and whether it read content from outside the workspace. "
+    "Answers 409 while the turn runs and 404 for a turn stored before signals were recorded.",
+    tags=["chat"],
+)
+async def get_turn_signals(agent_id: OwnedAgent, chat_id: str, turn_id: str, session: Db) -> TurnSignals:
+    return TurnSignals(**await chat_service.turn_signals(session, agent_id, chat_id, turn_id))
 
 
 @router.post(
@@ -139,6 +153,10 @@ async def send_turn(agent_id: OwnedAgent, chat_id: str, body: TurnRequest, user:
     needs_fixing = [s for s in (await knowledge_service.list_skills(settings, agent_id)).skills if s.status != "ok"]
     # Started by the turn, not here, so the stream begins at once and a slow server shows in it.
     servers = await mcp_service.turn_servers(settings, session, agent_id, user.id)
+    # Where this turn's "changed between turns" is measured from. A turn of the workspace still being
+    # stored may not have written its record yet, so the new turn is then marked overlapped.
+    busy = turn_service.agent_busy(agent_id)
+    previous = await signal_rows.previous(session, agent_id)
     side_tasks = []
     # A workspace started from a message alone: named from the message at once, so the list shows
     # something during the turn, then by the side model's title when it comes back.
@@ -153,16 +171,19 @@ async def send_turn(agent_id: OwnedAgent, chat_id: str, body: TurnRequest, user:
             request.app.state.chat_writer,
             agent_id,
             chat_id,
-            lambda delegation, gate, mcp: agent_factory.build_agent(
+            lambda delegation, gate, mcp, signals: agent_factory.build_agent(
                 settings, agent_id, chat_id, model, f"{credential.provider}/{body.model}", side_model, agent.name, agent.job, needs_fixing,
-                delegation=delegation, approvals=gate, mcp=mcp, user_id=user.id,
+                delegation=delegation, approvals=gate, mcp=mcp, user_id=user.id, signals=signals,
             ),
             body.prompt,
             settings.turn_timeout,
             title=_chat_title(body.prompt),
             model=f"{credential.provider}/{body.model}",
             effort=body.effort,
-            snapshot=lambda: knowledge_service.skill_hashes(settings, agent_id),
+            snapshot=lambda: knowledge_service.probe(settings, agent_id),
+            diff=lambda a, b: knowledge_service.tree_diff(settings, agent_id, a, b),
+            previous=previous,
+            overlapped=busy,
             user_id=user.id,
             max_running=settings.max_running_turns,
             side_tasks=side_tasks,

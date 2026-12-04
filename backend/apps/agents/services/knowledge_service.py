@@ -3,6 +3,8 @@ runner like every other workspace file, and its notes, which the harness's memor
 Markdown file each in the api's data volume."""
 
 import logging
+import re
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -95,21 +97,91 @@ def delete_note(settings: Settings, agent_id: str, name: str) -> None:
 
 # shortcut: capped at 5000 files, so a skill folder past that (a vendored dependency) may miss a change; fine while skills are a few small files each.
 _HASH_SKILLS = f"[ -d {SKILLS_DIR} ] || exit 0; find {SKILLS_DIR} -type f -print0 | head -z -n 5000 | xargs -0 -r sha1sum"
+# The whole working copy as a git tree, tracked and untracked files alike and .gitignore honoured,
+# written through a copy of the index so the user's own staging is never touched. Copying the real
+# index keeps git's stat cache, so only changed files are hashed. With no index yet git starts a new
+# one. The blobs it writes are ordinary loose objects that git's own gc removes once unreferenced.
+# The workspace's own git config could name an fsmonitor command; it would only run in the jail, but
+# the probe should not start one. Clean filters still apply, as they do to the user's own `git add`.
+_WRITE_TREE = (
+    'i=$(mktemp) && { cp .git/index "$i" 2>/dev/null || rm -f "$i"; '
+    'GIT_INDEX_FILE="$i" git -c core.fsmonitor=false add -A >/dev/null 2>&1 && GIT_INDEX_FILE="$i" git write-tree; }; rm -f "$i"'
+)
+# One sandbox call before and after each turn. Each section starts with its marker line, so one that
+# fails leaves only its own part empty.
+_PROBE = (
+    f"echo @@skills; ( {_HASH_SKILLS} ) 2>/dev/null && echo @@skills-ok; "
+    "echo @@agents_md; [ -f AGENTS.md ] && git hash-object AGENTS.md 2>/dev/null; "
+    f"echo @@tree; {_WRITE_TREE}; true"
+)
+_OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+# Paths listed per change set; a turn that touches more (a generated folder) is still marked changed.
+MAX_CHANGES = 500
 
 
-async def skill_hashes(settings: Settings, agent_id: str) -> dict[str, str]:
-    """Path to checksum for every file under the skills folder, compared before and after a turn.
-    Checksums, not git status, so a change the agent already committed still counts."""
+@dataclass
+class Probe:
+    """The workspace as a turn sees it. `skills` is path to checksum under the skills folder:
+    checksums, not git status, so a change the agent already committed still counts. `agents_md` is
+    the git blob id of AGENTS.md, and `tree` the git tree of the working copy. Each is None when it
+    could not be read (or, for AGENTS.md, when there is none)."""
+
+    skills: dict[str, str] | None
+    agents_md: str | None
+    tree: str | None
+
+
+async def probe(settings: Settings, agent_id: str) -> Probe:
     sandbox = RunnerSandbox(check_agent_id(agent_id), settings.runner_socket, settings.command_timeout)
-    result = await sandbox.execute(_HASH_SKILLS)
+    result = await sandbox.execute(_PROBE)
+    return parse_probe(result.stdout)
+
+
+def parse_probe(stdout: str) -> Probe:
+    sections: dict[str, list[str]] = {}
+    current = None
+    for line in stdout.splitlines():
+        if line.startswith("@@"):
+            current = line[2:]
+            sections[current] = []
+        elif current is not None:
+            sections[current].append(line)
+    skills = None
+    if "skills-ok" in sections:
+        skills = {}
+        for line in sections["skills"]:
+            digest, _, path = line.partition("  ")
+            if path:
+                skills[path] = digest
+    return Probe(skills, _object_id(sections.get("agents_md")), _object_id(sections.get("tree")))
+
+
+def _object_id(lines: list[str] | None) -> str | None:
+    value = (lines or [""])[-1].strip() if lines else ""
+    return value if _OBJECT_ID.fullmatch(value) else None
+
+
+async def tree_diff(settings: Settings, agent_id: str, a: str | None, b: str | None) -> list[dict] | None:
+    """Files that differ between two trees the probe wrote, as git's status letter and path. None
+    when either tree is unknown or git cannot read it any more."""
+    if not (a and b and _OBJECT_ID.fullmatch(a) and _OBJECT_ID.fullmatch(b)):
+        return None
+    if a == b:
+        return []
+    sandbox = RunnerSandbox(check_agent_id(agent_id), settings.runner_socket, settings.command_timeout)
+    result = await sandbox.execute(f"git diff --name-status -z --no-renames {a} {b}")
     if result.exit_code != 0:
-        raise OSError(f"Hashing skills exited {result.exit_code}")
-    hashes = {}
-    for line in result.stdout.splitlines():
-        digest, _, path = line.partition("  ")
-        if path:
-            hashes[path] = digest
-    return hashes
+        return None
+    return parse_name_status(result.stdout)
+
+
+def parse_name_status(stdout: str) -> list[dict]:
+    parts = stdout.split("\0")
+    changes = []
+    for status, path in zip(parts[::2], parts[1::2]):
+        if status and path and len(changes) < MAX_CHANGES:
+            changes.append({"path": path, "status": status[:1]})
+    return changes
 
 
 def changed_skills(before: dict[str, str], after: dict[str, str]) -> list[str]:

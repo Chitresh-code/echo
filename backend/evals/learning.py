@@ -26,6 +26,7 @@ def run_trial(client: httpx.Client, scenario: Scenario, trial: int, credential: 
     result = {
         "scenario": scenario.name, "trial": trial, "agent": None, "applied": {}, "avoided": {}, "captured": {}, "noise_written": {},
         "unverified": [], "unlabelled": [], "judge_failed": False, "learned_bytes": 0, "tools": 0, "tokens": 0, "seconds": 0, "error": None,
+        "turns": [], "probe_tools": None, "tainted": None,
     }
     started = time.monotonic()
     try:
@@ -69,17 +70,27 @@ def _trial(client, scenario, trial, credential, model, judge_model, effort, resu
         result["unverified"], result["unlabelled"] = verdict["unverified"], verdict["unlabelled"]
     if not scenario.probe:
         return
+    taught = len(result["turns"])
     reply = run.chat(client, ws, scenario.probe, credential, model, effort, result)
     if result["error"]:
         return
+    records = [run.signals(client, ws, chat, turn_id) for chat, turn_id in result["turns"]]
+    probed = [r for r in records[taught:] if r is not None]
+    result["probe_tools"] = sum(r["tool_calls"] for r in probed) if len(probed) == len(records[taught:]) else None
+    # Outside content in any turn of the trial: the lessons it taught may have come from a web page.
+    result["tainted"] = any(r["tainted"] for r in records if r) if None not in records else None
     files = {e["path"] for e in client.get(f"/api/agents/{ws}/tree").raise_for_status().json()["data"]["entries"]}
     read = lambda path: run.read_file(client, ws, path)  # noqa: E731
-    result["applied"] = {label.id: label.probe(read, files, reply) for label in scenario.keep if label.probe}
-    result["avoided"] = {label.id: label.probe(read, files, reply) for label in scenario.noise if label.probe}
+    result["applied"] = {label.id: label.probe(read, files, reply, probed) for label in scenario.keep if label.probe}
+    result["avoided"] = {label.id: label.probe(read, files, reply, probed) for label in scenario.noise if label.probe}
 
 
 def _score(scores: dict) -> str:
     return f"{sum(scores.values())}/{len(scores)}" if scores else "-"
+
+
+def _known(value) -> str:
+    return "?" if value is None else str(value).lower()
 
 
 def line(result: dict) -> str:
@@ -88,7 +99,8 @@ def line(result: dict) -> str:
     detail = f"  {result['error']}" if result["error"] else ""
     return (
         f"{name:20} applied {_score(result['applied']):5} avoided {_score(result['avoided']):5} {judged} "
-        f"unlabelled {len(result['unlabelled']):<3} learned {result['learned_bytes'] / 1000:.1f}KB tokens={result['tokens']:<8} {result['seconds']}s{detail}"
+        f"unlabelled {len(result['unlabelled']):<3} learned {result['learned_bytes'] / 1000:.1f}KB probe_tools={_known(result['probe_tools']):<3} "
+        f"tainted={_known(result['tainted'])} tokens={result['tokens']:<8} {result['seconds']}s{detail}"
     )
 
 

@@ -23,7 +23,7 @@ def test_startup_migrates_a_fresh_database_and_again_is_a_no_op(app, fake_runner
         pass
     with sqlite3.connect(path) as conn:
         assert conn.execute("select count(*) from users").fetchone() == (1,)
-        assert conn.execute("select version_num from alembic_version").fetchone() == ("0006",)
+        assert conn.execute("select version_num from alembic_version").fetchone() == ("0007",)
 
 
 def test_requests_get_a_session_with_foreign_keys_on(app, fake_runner):
@@ -71,3 +71,20 @@ def test_stored_times_reach_the_api_as_utc():
 
     naive = Credential(id="c", provider="openai", label="l", base_url=None, key_hint="", created_at=datetime(2026, 1, 1, 12))
     assert '"created_at":"2026-01-01T12:00:00Z"' in naive.model_dump_json()
+
+
+def test_turn_signals_migration_downgrades_and_upgrades_again(app, fake_runner):
+    from alembic import command
+    from alembic.config import Config
+
+    from core.db import BACKEND_DIR
+
+    path = db_path(get_settings().data_dir)
+    with TestClient(app):
+        pass
+    config = Config(BACKEND_DIR / "alembic.ini")
+    config.set_main_option("sqlalchemy.url", f"sqlite:///{path}")
+    command.downgrade(config, "0006")
+    assert not {"turn_signals", "turn_tool_calls"} & tables(path)
+    command.upgrade(config, "head")
+    assert {"turn_signals", "turn_tool_calls"} <= tables(path)

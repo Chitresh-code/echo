@@ -65,7 +65,7 @@ class Delegation(HookProvider):
                 with self._lock:
                     self._pending[use["toolUseId"]] = task if isinstance(task, str) else ""
             return
-        if (call_id := self._call_of(event.agent)) is not None:
+        if (call_id := self.call_of(event.agent)) is not None:
             self.emit(message("delegate_tool", {"delegate": call_id, "id": use["toolUseId"], "name": use.get("name"), "detail": detail(use.get("input"))}))
 
     def _tool_finished(self, event: AfterToolCallEvent) -> None:
@@ -75,15 +75,15 @@ class Delegation(HookProvider):
             if use.get("name") == SUBAGENT:
                 self.emit(message("delegate_done", {"id": use["toolUseId"], "ok": ok}))
             return
-        if (call_id := self._call_of(event.agent)) is not None:
+        if (call_id := self.call_of(event.agent)) is not None:
             self.emit(message("delegate_tool_result", {"delegate": call_id, "id": use["toolUseId"], "ok": ok}))
 
     def task_for(self, child: Agent) -> str | None:
         """The task of the subagent call that started `child`, or None when it is not a child."""
-        call_id = self._call_of(child)
+        call_id = self.call_of(child)
         return None if call_id is None else self._task_of(call_id)
 
-    def _call_of(self, child: Agent) -> str | None:
+    def call_of(self, child: Agent) -> str | None:
         with self._lock:
             return self._children.get(child)
 

@@ -208,8 +208,8 @@ def test_busy_chat_is_409(client, user, fake_runner):
 
 
 def agent_maker(model):
-    return lambda delegation, gate, mcp=None: agent_factory.build_agent(
-        get_settings(), WS, CHAT, model, "anthropic/claude-sonnet-5-5", model, "Test agent", "", delegation=delegation, approvals=gate
+    return lambda delegation, gate, mcp=None, signals=None: agent_factory.build_agent(
+        get_settings(), WS, CHAT, model, "anthropic/claude-sonnet-5-5", model, "Test agent", "", delegation=delegation, approvals=gate, signals=signals
     )
 
 
@@ -277,7 +277,7 @@ async def test_a_racing_second_turn_is_refused(fake_runner):
 
 
 async def test_failure_becomes_an_error_event_without_its_text(fake_runner):
-    def explode(delegation, gate, mcp=None):
+    def explode(delegation, gate, mcp=None, signals=None):
         raise RuntimeError("provider said: key sk-secret-123 is invalid")
 
     events = [e async for e in turn_service.subscribe(start("6" * 32, explode))]
@@ -294,7 +294,7 @@ async def test_shutdown_interrupts_running_turns(fake_runner):
 
 
 def hashes_in_turn(monkeypatch, *answers):
-    """skill_hashes answers in order: before the turn, then after it. An exception is raised."""
+    """The workspace probe's skills, in order: before the turn, then after it. An exception is raised."""
     from apps.agents.services import knowledge_service
 
     queue = list(answers)
@@ -303,9 +303,9 @@ def hashes_in_turn(monkeypatch, *answers):
         answer = queue.pop(0)
         if isinstance(answer, Exception):
             raise answer
-        return answer
+        return knowledge_service.Probe(answer, None, None)
 
-    monkeypatch.setattr(knowledge_service, "skill_hashes", fake)
+    monkeypatch.setattr(knowledge_service, "probe", fake)
     return queue
 
 
@@ -377,7 +377,7 @@ async def test_running_turns_are_counted_per_user_and_released(fake_runner):
 
 
 async def test_a_failed_turn_releases_its_slot(fake_runner):
-    def explode(delegation, gate, mcp=None):
+    def explode(delegation, gate, mcp=None, signals=None):
         raise RuntimeError("boom")
 
     [e async for e in turn_service.subscribe(start("a1" * 16, explode, user_id="u3", max_running=1))]

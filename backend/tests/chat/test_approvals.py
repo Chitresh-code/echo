@@ -10,7 +10,7 @@ from tests.helpers.turns import FakeWriter
 
 
 def maker(model, chat):
-    return lambda delegation, gate, mcp=None: agent_factory.build_agent(
+    return lambda delegation, gate, mcp=None, signals=None: agent_factory.build_agent(
         get_settings(), WS, chat, model, "anthropic/claude-sonnet-5-5", model, "Test agent", "", delegation=delegation, approvals=gate
     )
 

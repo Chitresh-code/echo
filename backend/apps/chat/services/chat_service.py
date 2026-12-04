@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from apps.agents.services.paths import AGENT_ID, check_agent_id
 from apps.chat.models.chat import ChatDetail, ChatList, ChatSummary, StoredTurn
 from apps.chat.repositories import chats
+from apps.chat.repositories import signals as signal_rows
 from apps.chat.services import turn_service
 from core.config import Settings
 from core.errors import AppError
@@ -79,6 +80,17 @@ async def stored_turn(db: AsyncSession, agent_id: str, chat_id: str, turn_id: st
     if not found:
         raise AppError(404, "turn_not_found", "This turn is not part of the chat.")
     return found
+
+
+async def turn_signals(db: AsyncSession, agent_id: str, chat_id: str, turn_id: str) -> dict:
+    """The turn's signals record and its tool calls. A turn still in memory has not stored its
+    record yet: it is written just before the turn leaves memory."""
+    if live_turn(agent_id, chat_id, turn_id):
+        raise AppError(409, "turn_running", "Signals are recorded when the turn ends. Try again once it has finished.")
+    if found := await signal_rows.get(db, agent_id, check_id(chat_id), check_id(turn_id, "turn")):
+        return found
+    await stored_turn(db, agent_id, chat_id, turn_id)
+    raise AppError(404, "signals_not_recorded", "This turn was stored before turn signals were recorded.")
 
 
 def live_turn(agent_id: str, chat_id: str, turn_id: str) -> turn_service.LiveTurn | None:

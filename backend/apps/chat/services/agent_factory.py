@@ -14,6 +14,7 @@ from apps.chat.services import history
 from apps.chat.services.approvals import Approvals
 from apps.chat.services.delegation import Delegation
 from apps.chat.services.process_tool import process_tool
+from apps.chat.services.signals import TurnSignals, watch_memory
 from apps.usage.services import tracing
 from apps.mcp.services.connect import TurnMcp
 from core.config import Settings
@@ -137,13 +138,14 @@ def build_agent(
     approvals: Approvals | None = None,
     mcp: TurnMcp | None = None,
     user_id: str = "",
+    signals: TurnSignals | None = None,
 ) -> Agent:
     """`model_key` is `provider/model`, recorded so a later turn on another model can tell.
     `side_model` summarizes fetched pages and extracts memories, so that work does not run on the
     turn's own model and reasoning effort. `delegation` reports the turn's subagents to its stream,
     `approvals` asks the user before tools that change something, for the agent and its subagents, and
     `mcp` holds the turn's started MCP clients, whose tools are already listed, so building the agent
-    does not wait on a server."""
+    does not wait on a server. `signals` records the turn's tool calls and the notes it is shown."""
     root = f"{WORKSPACES_ROOT}/{workspace_id}"
     text = instructions(root, settings, name, job, needs_fixing)
     if approvals is not None and approvals.mode == "ask":
@@ -179,7 +181,7 @@ def build_agent(
             "max_concurrency": 2,
             "timeout": settings.turn_timeout,
         },
-        hooks=[delegation],
+        hooks=[delegation, *([signals] if signals else [])],
         # The harness hands the same gate to every subagent, so a delegate cannot get around it.
         interventions=[approvals] if approvals is not None else None,
         instructions=text,
@@ -187,6 +189,8 @@ def build_agent(
         trace_attributes=tracing.turn_attributes(user_id, workspace_id, chat_id),
     )
     delegation.parent, delegation.rules = agent, shared_rules(root, settings)
+    if signals is not None:
+        watch_memory(agent, signals)
     if approvals is not None:
         approvals.parent = agent
     # After create_harness, which restores the chat's saved history.

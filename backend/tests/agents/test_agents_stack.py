@@ -119,10 +119,10 @@ def test_skills_are_read_from_the_jail(client, ws):
 
 
 def test_skill_checksums_see_edits_even_when_committed(ws):
-    from apps.agents.services.knowledge_service import changed_skills, skill_hashes
+    from apps.agents.services.knowledge_service import changed_skills, probe
 
     def hashes():
-        return asyncio.run(skill_hashes(get_settings(), ws))
+        return asyncio.run(probe(get_settings(), ws)).skills
 
     assert hashes() == {}
     run(ws, "mkdir -p '.agent/skills/my report' && echo one > '.agent/skills/my report/SKILL.md'")

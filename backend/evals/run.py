@@ -66,6 +66,8 @@ def turn(client: httpx.Client, ws: str, chat: str, prompt: str, credential: str,
             response.read()  # so the caller can report the api's error message
         response.raise_for_status()
         events = parse_events(response.iter_lines())
+    if events and events[0][0] == "turn":
+        out.setdefault("turns", []).append((chat, events[0][1]["id"]))
     out["tools"] += sum(1 for name, _ in events if name == "tool")
     last = events[-1] if events else ("error", {"code": "empty_stream"})
     if last[0] != "done":
@@ -83,6 +85,17 @@ def chat(client: httpx.Client, ws: str, prompts: list[str], credential: str, mod
         if reply is None:
             return ""
     return reply
+
+
+def signals(client: httpx.Client, ws: str, chat: str, turn_id: str) -> dict | None:
+    """The api's record of a finished turn, or None when it has none. The record is stored just
+    after the stream ends, so a turn that still shows as running is asked again for a few seconds."""
+    for _ in range(20):
+        response = client.get(f"/api/agents/{ws}/chats/{chat}/turns/{turn_id}/signals")
+        if response.status_code != 409:
+            return response.json()["data"] if response.status_code == 200 else None
+        time.sleep(0.5)
+    return None
 
 
 def read_file(client: httpx.Client, ws: str, path: str) -> str | None:
