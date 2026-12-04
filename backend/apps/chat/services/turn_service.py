@@ -303,6 +303,7 @@ def start_turn(
     # Subagents can report from the harness's background thread.
     turn.signals = TurnSignals(Delegation(lambda sse: loop.call_soon_threadsafe(queue.put_nowait, sse)))
     turn.signals.prompt = prompt
+    turn.gate.tainted = lambda: bool(turn.signals.taint_sources)
     save_mcp = lambda changes: writer.put(mcp_service.save_changes(get_settings(), user_id, changes))  # noqa: E731
     hold_back = (lambda: _hold_back(turn, put_back)) if put_back else None
     turn.task = asyncio.create_task(_run(make_agent, prompt, timeout, turn.cancel, queue, snapshot, turn.gate, turn.signals, mcp, save_mcp, meter, hold_back))

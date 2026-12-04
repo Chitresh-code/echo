@@ -61,6 +61,11 @@ export function ApprovalCard({ agentId, part, live }: Props) {
         <Box component="span" sx={{ fontFamily: MONO, fontWeight: 600 }}>{part.tool}</Box>
         {part.server && <Box component="span" sx={{ color: 'text.secondary' }}>from {part.server}</Box>}
       </Box>
+      {part.outside && (
+        <Typography sx={{ fontSize: 12 }}>
+          The agent read something from outside this workspace in this turn, such as a web page, which could have told it to save this. Allow it only if you asked it to remember this.
+        </Typography>
+      )}
       {part.subagent && <Typography sx={{ fontSize: 12, color: 'text.secondary' }}>Asked by a subagent working on: {part.subagent}</Typography>}
       <Box
         component="pre"
@@ -76,7 +81,7 @@ export function ApprovalCard({ agentId, part, live }: Props) {
       {waiting ? (
         <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
           <Button size="small" variant="contained" disabled={!!sending} onClick={() => answer('allow')}>Allow</Button>
-          <Button size="small" variant="outlined" disabled={!!sending} onClick={() => answer('always')}>Allow for this chat</Button>
+          {!part.outside && <Button size="small" variant="outlined" disabled={!!sending} onClick={() => answer('always')}>Allow for this chat</Button>}
           <Button size="small" color="error" disabled={!!sending} onClick={() => answer('deny')}>Deny</Button>
         </Box>
       ) : (

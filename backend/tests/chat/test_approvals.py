@@ -203,3 +203,60 @@ def test_mode_is_ask_by_default_and_can_be_switched(client, user, fake_runner):
     changed = client.patch(f"/api/agents/{agent_id}", json={"approval_mode": "yolo"})
     assert changed.json()["data"]["approval_mode"] == "yolo"
     assert client.patch(f"/api/agents/{agent_id}", json={"approval_mode": "never"}).status_code == 422
+
+
+class State(dict):
+    def set(self, key, value):
+        self[key] = value
+
+
+class Event:
+    def __init__(self, tool):
+        self.tool_use = {"name": tool, "input": {"request": "remember this"}}
+        self.agent = None
+
+
+def tainted_gate(mode, cards, tainted=True):
+    gate = approvals.Approvals(WS, "u1", mode, lambda sse: cards.append(sse))
+    gate.parent = type("Parent", (), {"state": State()})()
+    gate.tainted = lambda: tainted
+    return gate
+
+
+async def answered(gate, cards, decision, tool="remember"):
+    call = asyncio.create_task(gate.before_tool_call(Event(tool)))
+    await wait_for(lambda: gate._waiting)
+    gate.resolve(next(iter(gate._waiting)), decision)
+    return await call
+
+
+async def test_remember_asks_in_a_tainted_turn_even_in_yolo_and_is_never_trusted():
+    cards: list[str] = []
+    gate = tainted_gate("yolo", cards)
+    assert type(await answered(gate, cards, "always")).__name__ == "Proceed"
+    assert '"outside": true' in cards[0]
+    # "Allow for this chat" counted once: the next tainted save asks again.
+    assert gate._trusted() == []
+    assert type(await answered(gate, cards, "deny")).__name__ == "Deny"
+    # Other tools in the same tainted turn still follow yolo.
+    assert type(await gate.before_tool_call(Event("shell"))).__name__ == "Proceed"
+    gate.close()
+
+
+async def test_remember_follows_the_mode_in_a_turn_that_read_nothing_outside():
+    cards: list[str] = []
+    gate = tainted_gate("yolo", cards, tainted=False)
+    assert type(await gate.before_tool_call(Event("remember"))).__name__ == "Proceed" and cards == []
+    gate.close()
+
+
+async def test_switching_to_yolo_does_not_answer_a_tainted_save():
+    cards: list[str] = []
+    gate = tainted_gate("ask", cards)
+    call = asyncio.create_task(gate.before_tool_call(Event("remember")))
+    await wait_for(lambda: gate._waiting)
+    approvals.set_mode(WS, "yolo")
+    await asyncio.sleep(0.05)
+    assert not call.done()
+    gate.close()
+    assert type(await call).__name__ == "Deny"

@@ -48,15 +48,15 @@
       <h2 id="modes">Two modes</h2>
       <ul>
         <li><b>Ask before tools</b>, the default: commands, file writes and edits, web requests, background processes and every MCP server's tools wait for your answer. Reading files, using skills and notes, keeping its plan and starting subagents never ask.</li>
-        <li><b>Yolo</b>: every call runs without asking. The settings label under the message box shows <b>yolo</b> while it is on.</li>
+        <li><b>Yolo</b>: every call runs without asking, with one exception: once the agent has read something from outside the workspace in a turn, such as a web page, it still asks before it saves anything to remember. The settings label under the message box shows <b>yolo</b> while it is on.</li>
       </ul>
-      <p>Switch with the <b>/approvals</b> command in the message box, or in <b>Name and purpose</b> in the workspace menu. Switching to Yolo while a call waits lets that call run.</p>
+      <p>Switch with the <b>/approvals</b> command in the message box, or in <b>Name and purpose</b> in the workspace menu. Switching to Yolo while a call waits lets that call run, except such a save.</p>
 
       <h2 id="card">Answer a call</h2>
       <p>A waiting call shows as a card in the reply with the tool, which subagent asked if one did, the server's own notes about the tool for MCP tools, and exactly what the call will run with. Pick:</p>
       <ul>
         <li><b>Allow</b> to run this call.</li>
-        <li><b>Allow for this chat</b> to run this call and every later call of the same tool in this chat without asking. A new chat asks again.</li>
+        <li><b>Allow for this chat</b> to run this call and every later call of the same tool in this chat without asking. A new chat asks again. A save asked for after the agent read outside content does not offer this, so each one is shown to you.</li>
         <li><b>Deny</b> to refuse it. The agent is told you denied it and asks you what to do instead of trying again.</li>
       </ul>
       <p>The card then says how it was answered. The reply keeps running on the server while it waits, so you can close the page and answer later from the same chat in any tab.</p>

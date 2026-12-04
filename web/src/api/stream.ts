@@ -16,6 +16,9 @@ export type ApprovalRequest = {
   subagent: string | null
   input: unknown
   input_cut?: boolean
+  /** A save asked for in a turn that read something from outside the workspace, such as a web page.
+   *  Asked even in Yolo mode, and answered one call at a time. */
+  outside?: boolean
 }
 
 export type TurnEvent =

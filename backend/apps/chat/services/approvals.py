@@ -38,6 +38,10 @@ MAX_SHOWN_INPUT = 20_000
 # Saved with the chat's session, so "Allow for this chat" holds in its later turns and nowhere else.
 TRUSTED_KEY = "echo_trusted_tools"
 DENIED = "The user denied this call. Ask them what they want instead of trying it again."
+# Always asked once the turn has read something from outside the workspace, even in yolo mode or
+# when trusted for the chat: the tool only checks that its quote is in the user's message, and a
+# page the agent read could steer it into quoting any part of that message.
+ASK_WHEN_TAINTED = frozenset({"remember"})
 TIMED_OUT = "No one answered the approval request in 10 minutes, so the call was not run."
 
 _lock = threading.Lock()
@@ -59,6 +63,10 @@ class Approvals(InterventionHandler):
         self.extend: Callable[[float], None] = lambda seconds: None
         # Set by the turn: MCP tool name to its server and the hints the server claims, for the card.
         self.mcp_tools: dict[str, dict] = {}
+        # Set by the turn: true once the turn has read something from outside the workspace.
+        self.tainted: Callable[[], bool] = lambda: False
+        # Waiting cards that switching to yolo must not answer.
+        self._must_ask: set[str] = set()
         self._waiting: dict[str, concurrent.futures.Future] = {}
         with _lock:
             _gates.add(self)
@@ -71,14 +79,19 @@ class Approvals(InterventionHandler):
     async def before_tool_call(self, event, **kwargs):
         use = event.tool_use
         tool = use.get("name") or ""
-        if self.mode == "yolo" or tool in FREE or tool in self._trusted():
+        must_ask = tool in ASK_WHEN_TAINTED and self.tainted()
+        if not must_ask and (self.mode == "yolo" or tool in FREE or tool in self._trusted()):
             return Proceed()
         approval_id = secrets.token_urlsafe(16)
         future: concurrent.futures.Future = concurrent.futures.Future()
         with _lock:
             _pending[approval_id] = self
             self._waiting[approval_id] = future
-        self.emit(message("approval_needed", self._card(approval_id, tool, use.get("input"), event.agent)))
+            if must_ask:
+                self._must_ask.add(approval_id)
+        card = self._card(approval_id, tool, use.get("input"), event.agent)
+        card["outside"] = must_ask
+        self.emit(message("approval_needed", card))
         # Pushed back for the whole wait now and given back after, so the deadline cannot pass mid-wait.
         self.extend(WAIT_SECONDS)
         started = time.monotonic()
@@ -92,8 +105,10 @@ class Approvals(InterventionHandler):
             with _lock:
                 _pending.pop(approval_id, None)
                 self._waiting.pop(approval_id, None)
+                self._must_ask.discard(approval_id)
             self.emit(message("approval_done", {"id": approval_id, "decision": decision}))
-        if decision == "always":
+        # A tainted save is answered once; trusting it would let the next tainted one through unseen.
+        if decision == "always" and not must_ask:
             self._trust(tool)
         if decision in ("allow", "always"):
             return Proceed()
@@ -157,13 +172,14 @@ def answer(approval_id: str, agent_id: str, user_id: str, decision: Decision) ->
 
 
 def set_mode(agent_id: str, mode: Mode) -> None:
-    """Applies a mode change to the agent's running turns; switching to yolo lets waiting calls run."""
+    """Applies a mode change to the agent's running turns; switching to yolo lets waiting calls run,
+    except a save that a turn which read outside content must still ask about."""
     with _lock:
         gates = [g for g in _gates if g.agent_id == agent_id]
     for gate in gates:
         gate.mode = mode
         if mode == "yolo":
             with _lock:
-                waiting = list(gate._waiting)
+                waiting = [a for a in gate._waiting if a not in gate._must_ask]
             for approval_id in waiting:
                 gate.resolve(approval_id, "allow")

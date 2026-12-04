@@ -8,6 +8,12 @@ Every change adds a line under the current version heading (the newest one, mark
 
 Until the first public release the major version stays 0. Each feature gets its own minor version (0.6.0, 0.7.0), and a fix shipped on its own between features gets the next patch version (0.6.1). When a version is finished, replace "in progress" with the date, set `version` in `backend/pyproject.toml` and `web/package.json` to it, and open the next heading above it marked "in progress" when work on the next one starts.
 
+## 0.19.1 (2026-12-04)
+
+### Security
+
+- Once a turn has read something from outside the workspace (a web page, an MCP result), `remember` asks before every save even in Yolo mode. Its quote check only proves the quoted words are in your message, so content the agent read could otherwise steer it into saving something you never asked for. The card says why, does not offer "Allow for this chat", and switching to Yolo does not answer it. The turn event `approval_needed` gains `outside`.
+
 ## 0.19.0 (2026-12-04)
 
 ### Added
