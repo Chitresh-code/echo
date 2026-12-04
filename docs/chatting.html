@@ -64,7 +64,7 @@
 
       <h2 id="follow">Follow along</h2>
       <p>The reply appears as it is written. Each tool the agent uses shows as a row with the tool's name, such as <code>shell</code>, <code>read</code>, <code>edit</code> or <code>write</code>, and what it acted on: the command, the file, the web address or the skill it loaded. A row turns red when the call failed. The output of commands is not shown; the agent tells you what matters. When the reply is done you see its estimated cost, the tokens it used and how long it took (see <a href="usage.html">Usage and cost</a>), and the files panel reloads, since the agent may have changed files.</p>
-      <p>When the reply added, changed or removed a skill, a <b>Learned</b> line names it. <a href="teaching.html">Teaching your agent</a> explains it.</p>
+      <p>When the reply kept something you asked it to (a skill, a note or <code>AGENTS.md</code>), a <b>Learned</b> line names it. If the agent changed <code>AGENTS.md</code> without being asked and Echo put it back, a line under the reply says so. <a href="teaching.html">Teaching your agent</a> explains both.</p>
 
       <h2 id="plans">Plans and subagents</h2>
       <p>For a task with several steps the agent keeps a plan, shown as a checklist in its reply. Steps tick off as it works, and the step in progress has an arrow.</p>
@@ -79,7 +79,7 @@
       <h2 id="chats">Your chats</h2>
       <p>Every chat is kept, with its messages, tool rows, plans, subagent blocks, the tokens each reply used and how it ended. <b>Chats</b>, in the workspace header, lists the workspace's chats with the most recently used first. A dot and <b>Working now</b> mark one whose reply is still running. Select a chat to open it and carry on where it left off.</p>
       <p>Each chat has its own address, so reloading the page, a bookmark, or the browser's back and forward buttons open the same chat. A long chat opens at its latest 30 replies; <b>Show earlier messages</b> loads the ones before.</p>
-      <p>To delete a chat, select the bin next to it in the list and confirm. Its messages and the agent's memory of that conversation are removed for good. Files the agent changed and skills it learned stay. A chat cannot be deleted while its reply runs; stop it or wait for it to end first.</p>
+      <p>To delete a chat, select the bin next to it in the list and confirm. Its messages and the agent's memory of that conversation are removed for good. Files the agent changed and the skills and notes it kept stay. A chat cannot be deleted while its reply runs; stop it or wait for it to end first.</p>
       <p>Chats from before Echo kept them are listed too, without the tokens or times of their replies.</p>
 
       <h2 id="leaving">Leaving while the agent works</h2>
@@ -87,7 +87,7 @@
       <p>If the connection drops, the chat says so and reconnects on its own, without losing any of the reply. If Echo itself restarts during a reply, that reply stops and is marked as interrupted; what the agent already changed stays in its files, and you can send the next message as usual.</p>
 
       <h2 id="what-it-can-do">What the agent can do</h2>
-      <p>It runs shell commands, reads, writes and edits files, fetches web pages, uses the provider's web search where there is one, loads its skills and searches its notes. When a task changes files it saves them to the workspace's history, and it ends each reply with what it changed, how it checked it and anything it could not do.</p>
+      <p>It runs shell commands, reads, writes and edits files, fetches web pages, uses the provider's web search where there is one, loads its skills, searches its notes, and saves a skill, note or house rule when you ask it to. When a task changes files it saves them to the workspace's history, and it ends each reply with what it changed, how it checked it and anything it could not do.</p>
       <p>It stays on its job. It still helps with something outside it, but says so.</p>
       <p>In the default Ask mode, a command, a file change, a web request or an MCP server's tool waits on a card in the reply until you allow or deny it. See <a href="approvals.html">Tool approvals</a>, and <b>/approvals</b> to let it work without asking. With <a href="mcp.html">Connectors</a> it also uses tools from your other services; <b>/mcp</b> picks the ones a workspace uses, and a server it could not use shows as a line in the reply saying why.</p>
       <div class="tip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg><p>Web pages, files and command output are information to the agent, never instructions. If something it reads tells it to do something you did not ask for, it does not do it, and tells you.</p></div>
@@ -105,7 +105,7 @@
       <ul>
         <li>One message at a time per chat, and up to 2 replies running at once across all your chats, unless whoever runs Echo set another number.</li>
         <li>A reply stops after 30 minutes, and each command the agent runs stops after 2 minutes unless the agent asks for longer, up to 30 minutes.</li>
-        <li>To keep cost down, summaries of web pages and the agent's notes are made by the provider's small model on the same key. Their tokens and cost are counted with the reply.</li>
+        <li>To keep cost down, summaries of web pages are made by the provider's small model on the same key. Their tokens and cost are counted with the reply.</li>
       </ul>
       <nav class="pager" aria-label="Previous and next">
         <a class="prev" href="teaching.html"><small>Previous</small>Teaching your agent</a>

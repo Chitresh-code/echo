@@ -23,7 +23,7 @@ def test_startup_migrates_a_fresh_database_and_again_is_a_no_op(app, fake_runner
         pass
     with sqlite3.connect(path) as conn:
         assert conn.execute("select count(*) from users").fetchone() == (1,)
-        assert conn.execute("select version_num from alembic_version").fetchone() == ("0007",)
+        assert conn.execute("select version_num from alembic_version").fetchone() == ("0008",)
 
 
 def test_requests_get_a_session_with_foreign_keys_on(app, fake_runner):
@@ -88,3 +88,21 @@ def test_turn_signals_migration_downgrades_and_upgrades_again(app, fake_runner):
     assert not {"turn_signals", "turn_tool_calls"} & tables(path)
     command.upgrade(config, "head")
     assert {"turn_signals", "turn_tool_calls"} <= tables(path)
+
+
+def test_held_back_migration_downgrades_and_upgrades_again(app, fake_runner):
+    from alembic import command
+    from alembic.config import Config
+
+    from core.db import BACKEND_DIR
+
+    path = db_path(get_settings().data_dir)
+    with TestClient(app):
+        pass
+    columns = lambda: {row[1] for row in sqlite3.connect(path).execute("pragma table_info(turn_signals)")}  # noqa: E731
+    config = Config(BACKEND_DIR / "alembic.ini")
+    config.set_main_option("sqlalchemy.url", f"sqlite:///{path}")
+    command.downgrade(config, "0007")
+    assert "held_back" not in columns() and "overlapped" in columns()
+    command.upgrade(config, "head")
+    assert "held_back" in columns()

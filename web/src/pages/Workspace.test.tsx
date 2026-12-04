@@ -203,6 +203,21 @@ test('a Learned link opens the panel, and the panel state is remembered', async 
   expect(byLabel('Files and preview').getAttribute('aria-pressed')).toBe('false')
 })
 
+test('a remembered note and an AGENTS.md that was put back show under the reply', async () => {
+  await open('/w/w9')
+  await typeMessage('remember this')
+  await press(messageBox(), 'Enter')
+  turns[0].send('done', {
+    stopReason: 'end_turn', usage, learned: [],
+    remembered: [{ kind: 'note', name: 'Release day' }],
+    held_back: [{ path: 'AGENTS.md', restored: false }],
+  })
+  turns[0].close()
+  await settle()
+  expect(chatText()).toContain('Learned:note “Release day”')
+  expect(chatText()).toContain('The agent changed AGENTS.md without being asked, and Echo could not put it back.')
+})
+
 const chatText = () => document.querySelector('section[aria-label="Chat"]')?.textContent ?? ''
 const storedChat = (status: string, events: unknown[]) => ({
   id: 'c1', title: 'long job', created_at: '2026-11-27T10:00:00Z', updated_at: '2026-11-27T10:00:00Z', running: status === 'running', more: false,

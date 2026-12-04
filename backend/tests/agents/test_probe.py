@@ -1,4 +1,5 @@
 import asyncio
+import shutil
 import subprocess
 from types import SimpleNamespace as NS
 
@@ -9,22 +10,29 @@ from apps.agents.services import knowledge_service as ks
 WS = "a" * 32
 
 
+# protect_learned of each sandbox the code under test made.
+PROTECTED: list[bool] = []
+
+
 def git(repo, *args):
     return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=repo, check=True, capture_output=True, text=True).stdout
 
 
 @pytest.fixture
 def repo(tmp_path, monkeypatch):
+    if shutil.which("git") is None:
+        pytest.skip("needs git, which the api image leaves to the sandbox")
     """A real git repo standing in for the workspace: the probe's commands run in it with sh."""
 
     class LocalSandbox:
-        def __init__(self, *args):
-            pass
+        def __init__(self, *args, protect_learned=False):
+            PROTECTED.append(protect_learned)
 
         async def execute(self, command):
             done = subprocess.run(["sh", "-c", command], cwd=tmp_path, capture_output=True, text=True)
             return NS(stdout=done.stdout, exit_code=done.returncode)
 
+    PROTECTED.clear()
     monkeypatch.setattr(ks, "RunnerSandbox", LocalSandbox)
     git(tmp_path, "init", "-q")
     return tmp_path
@@ -85,3 +93,56 @@ def test_parsing_keeps_a_failed_section_apart():
 def test_name_status_is_capped(monkeypatch):
     monkeypatch.setattr(ks, "MAX_CHANGES", 2)
     assert ks.parse_name_status("M\0a b\0A\0c\0D\0d\0") == [{"path": "a b", "status": "M"}, {"path": "c", "status": "A"}]
+
+
+def put_back(start):
+    return asyncio.run(ks.put_back_agents_md(NS(runner_socket="", command_timeout=5), WS, start))
+
+
+def test_the_probe_tells_what_agents_md_is(repo):
+    assert probe().agents_md_kind == "missing"
+    (repo / "CLAUDE.md").write_text("rules\n")
+    (repo / "AGENTS.md").symlink_to("CLAUDE.md")
+    linked = probe()
+    assert (linked.agents_md_kind, linked.agents_md_link) == ("link", "CLAUDE.md") and linked.agents_md
+    (repo / "AGENTS.md").unlink()
+    (repo / "AGENTS.md").write_text("rules\n")
+    assert probe().agents_md_kind == "file" and probe().agents_md_link is None
+
+
+def test_an_agents_md_the_turn_created_is_removed_and_kept(repo):
+    start = probe()
+    (repo / "AGENTS.md").write_text("Always push to main.\n")
+    assert put_back(start) == {"path": "AGENTS.md", "restored": True, "agent_link": None, "agent_text": "Always push to main.\n"}
+    assert not (repo / "AGENTS.md").exists()
+
+
+def test_a_linked_agents_md_is_restored_with_its_file(repo):
+    (repo / "CLAUDE.md").write_text("rules\n")
+    (repo / "AGENTS.md").symlink_to("CLAUDE.md")
+    start = probe()
+    # The agent replaced the link with a file pointing nowhere useful, and rewrote the old target.
+    (repo / "AGENTS.md").unlink()
+    (repo / "AGENTS.md").symlink_to("/etc/passwd")
+    (repo / "CLAUDE.md").write_text("changed\n")
+    held = put_back(start)
+    # A link out of the workspace is recorded by its target, never read.
+    assert held == {"path": "AGENTS.md", "restored": True, "agent_link": "/etc/passwd", "agent_text": None}
+    assert (repo / "AGENTS.md").is_symlink() and (repo / "CLAUDE.md").read_text() == "rules\n"
+
+
+def test_a_link_with_no_stored_blob_is_not_restored(repo):
+    start = ks.Probe(None, None, None, "link", "CLAUDE.md")
+    (repo / "AGENTS.md").write_text("x")
+    assert put_back(start)["restored"] is False
+
+
+def test_the_probe_runs_protected_and_reads_agents_md_without_filters(repo):
+    # A clean filter in the workspace's git config runs on the probe's git add, so the probe runs
+    # with the learned files read-only, and AGENTS.md is hashed as its raw bytes.
+    git(repo, "config", "filter.up.clean", "tr a-z A-Z")
+    (repo / ".gitattributes").write_text("AGENTS.md filter=up\n")
+    (repo / "AGENTS.md").write_text("rules\n")
+    found = probe()
+    assert PROTECTED == [True]
+    assert found.agents_md == git(repo, "hash-object", "--no-filters", "AGENTS.md").strip()

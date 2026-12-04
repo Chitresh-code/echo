@@ -48,8 +48,8 @@ _TYPES = {"f": "file", "d": "dir", "l": "link"}
 _MISSING, _TOO_LARGE, _EXISTS = 77, 78, 79
 
 
-def _sandbox(settings: Settings, agent_id: str) -> RunnerSandbox:
-    return RunnerSandbox(check_agent_id(agent_id), settings.runner_socket, settings.command_timeout)
+def _sandbox(settings: Settings, agent_id: str, protect_learned: bool = False) -> RunnerSandbox:
+    return RunnerSandbox(check_agent_id(agent_id), settings.runner_socket, settings.command_timeout, protect_learned)
 
 
 def _content(data: bytes) -> FileContent:
@@ -258,7 +258,9 @@ async def upload(settings: Settings, agent_id: str, folder: str, files: list[tup
 
 
 async def git_status(settings: Settings, agent_id: str) -> list[GitFileStatus]:
-    result = await _sandbox(settings, agent_id).execute("git status --porcelain=v1 -z --untracked-files=all")
+    # The agent can write .git/config, and git status may run the fsmonitor or clean filter it names,
+    # so it runs with the learned files read-only like the agent's own commands.
+    result = await _sandbox(settings, agent_id, protect_learned=True).execute("git status --porcelain=v1 -z --untracked-files=all")
     if result.exit_code != 0:
         raise _failed(result, "read its git status")
     return parse_porcelain(result.stdout)

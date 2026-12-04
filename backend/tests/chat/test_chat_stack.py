@@ -11,7 +11,8 @@ pytestmark = pytest.mark.stack
 
 
 def test_turn_edits_and_commits_in_the_jail(client, user, monkeypatch):
-    ws = client.post("/api/agents", json={"name": "Test agent"}).json()["data"]["id"]
+    # Yolo, so the scripted write and shell run without waiting for an approval.
+    ws = client.post("/api/agents", json={"name": "Test agent", "approval_mode": "yolo"}).json()["data"]["id"]
     client.put(f"/api/agents/{ws}/file", json={"path": "AGENTS.md", "content": "Use tabs.\n"})
     model = ScriptedModel([
         [("tool", "write", {"path": f"/data/workspaces/{ws}/hello.txt", "content": "hello\n"})],

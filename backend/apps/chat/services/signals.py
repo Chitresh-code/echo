@@ -84,6 +84,17 @@ class TurnSignals(HookProvider):
         # The workspace probes at the turn's start and end, set by the turn service.
         self.start: Probe | None = None
         self.end: Probe | None = None
+        # The user's message, which the remember tool checks its quote against, and what it saved.
+        self.prompt = ""
+        self.remembered: list[dict] = []
+        # AGENTS.md put back at the end of the turn; checked once, at done or when the turn is recorded.
+        self.held_back: dict | None = None
+        self.held_back_checked = False
+
+    def remembered_item(self, kind: str, name: str) -> None:
+        with self._lock:
+            if {"kind": kind, "name": name} not in self.remembered:
+                self.remembered.append({"kind": kind, "name": name})
 
     def register_hooks(self, registry: HookRegistry, **kwargs) -> None:
         registry.add_callback(AfterToolCallEvent, self._finished)

@@ -182,6 +182,7 @@ async def send_turn(agent_id: OwnedAgent, chat_id: str, body: TurnRequest, user:
             effort=body.effort,
             snapshot=lambda: knowledge_service.probe(settings, agent_id),
             diff=lambda a, b: knowledge_service.tree_diff(settings, agent_id, a, b),
+            put_back=lambda start: knowledge_service.put_back_agents_md(settings, agent_id, start),
             previous=previous,
             overlapped=busy,
             user_id=user.id,

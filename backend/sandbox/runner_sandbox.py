@@ -42,8 +42,12 @@ async def raise_for_runner_error(response: httpx.Response) -> None:
 
 
 class RunnerSandbox(PosixShellSandbox):
-    def __init__(self, workspace_id: str, socket_path: Path, default_timeout: int):
+    def __init__(self, workspace_id: str, socket_path: Path, default_timeout: int, protect_learned: bool = False):
+        """`protect_learned` is for the agent's own sandbox: its commands see the workspace's
+        learned files (`.agent/`, `AGENTS.md`) read-only, so only Echo changes them. The user's
+        routes and Echo's own reads and writes leave it off."""
         self.workspace_id = workspace_id
+        self.protect_learned = protect_learned
         self.root = f"{WORKSPACES_ROOT}/{workspace_id}"
         self.socket_path = socket_path
         self.default_timeout = default_timeout
@@ -62,6 +66,8 @@ class RunnerSandbox(PosixShellSandbox):
         # The agent's shell sends its own timeout; file tools and the Workspaces API send none.
         seconds = math.ceil(timeout) if timeout else self.default_timeout
         body = {"command": command, "timeout": seconds, "cwd": cwd, "env": env}
+        if self.protect_learned:
+            body["protect_learned"] = True
         # shortcut: output is kept in full for the tool result, so a command printing gigabytes grows api memory; cap it before multi-user hosting.
         stdout: list[str] = []
         stderr: list[str] = []

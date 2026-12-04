@@ -52,3 +52,5 @@ applied 2/2  avoided 1/2  captured 2/2  noise written 1/2  unlabelled 2  tokens 
 ```
 
 A dash means the scenario has nothing of that kind. Tokens include the judge's turn. Agents are left behind for inspection and their ids are in the `--out` file.
+
+From 0.19 the agent keeps something only when the teaching prompt asks it to, through the `remember` tool, and its learned files are read-only to it otherwise. The teaching prompts correct the agent without asking it to remember, so captured and applied are expected to fall well below the scores of 0.17 and 0.18, where the agent saved skills on its own, and noise written to fall to about zero. Keep results from both versions: a later way of learning without being asked is compared against both, the old one for what it catches and this one for what it leaves out.

@@ -8,7 +8,9 @@ import asyncio
 import codecs
 import os
 import re
+import shlex
 import signal
+import stat
 import tempfile
 import time
 from collections.abc import AsyncIterator, Mapping
@@ -122,6 +124,76 @@ def effective_timeout(settings: Settings, timeout: int | None) -> int:
     return min(timeout, settings.timeout_max)
 
 
+LEARNED_DIR = ".agent"
+LEARNED_FILE = "AGENTS.md"
+# Exit status of a jail stopped by the learned-files check, before the command ran.
+GUARD_EXIT = 126
+
+
+def _unprotectable() -> JailError:
+    return JailError(
+        "learned_unprotectable",
+        "Echo cannot protect this workspace's .agent folder because it is a link or not a folder. Replace it with a folder.",
+        409,
+    )
+
+
+def _ensure_dir(parent_fd: int, name: str) -> int:
+    """Opens `name` under `parent_fd` as a real folder, creating it for the jail user when missing.
+    Every step is relative to an open folder and refuses links, so a link swapped in cannot make the
+    runner create or open anything outside the workspace."""
+    try:
+        os.mkdir(name, 0o755, dir_fd=parent_fd)
+        if os.geteuid() == 0:  # the runner is root in the sandbox image; tests run as a user
+            os.chown(name, JAIL_UID, JAIL_UID, dir_fd=parent_fd, follow_symlinks=False)
+    except FileExistsError:
+        pass
+    try:
+        return os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent_fd)
+    except OSError as error:
+        raise _unprotectable() from error
+
+
+def learned_mounts(workspace: Path) -> tuple[list[str], list[tuple[str, int, int]]]:
+    """Read-only mounts for the workspace's learned files (`.agent/` and a root `AGENTS.md` that is a
+    regular file), and for each the device and inode it must have inside the jail.
+
+    The mount source is a path, which nsjail resolves later, so a link swapped in between this check
+    and the mount could bind another folder of the container. The jail therefore compares what it
+    mounted with these inodes before running anything (see `_guard`). `.agent/skills` is created when
+    missing so the mount always covers it; an `AGENTS.md` that is missing or a link cannot be mounted
+    and is left to the api's end of turn check."""
+    mounts: list[str] = []
+    expected: list[tuple[str, int, int]] = []
+    ws_fd = os.open(workspace, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        agent_fd = _ensure_dir(ws_fd, LEARNED_DIR)
+        try:
+            os.close(_ensure_dir(agent_fd, "skills"))
+            info = os.fstat(agent_fd)
+        finally:
+            os.close(agent_fd)
+        mounts += ["-R", str(workspace / LEARNED_DIR)]
+        expected.append((str(workspace / LEARNED_DIR), info.st_dev, info.st_ino))
+        try:
+            info = os.stat(LEARNED_FILE, dir_fd=ws_fd, follow_symlinks=False)
+        except FileNotFoundError:
+            info = None
+        if info is not None and stat.S_ISREG(info.st_mode):
+            mounts += ["-R", str(workspace / LEARNED_FILE)]
+            expected.append((str(workspace / LEARNED_FILE), info.st_dev, info.st_ino))
+    finally:
+        os.close(ws_fd)
+    return mounts, expected
+
+
+def _guard(expected: list[tuple[str, int, int]]) -> str:
+    """Shell lines run first in a protected jail: stop unless each mount is the file checked."""
+    checks = " && ".join(f'[ "$(stat -c %d:%i -- {shlex.quote(path)})" = "{dev}:{ino}" ]' for path, dev, ino in expected)
+    message = "Echo could not protect this workspace's learned files, so the command did not run. Try again."
+    return f"{checks} || {{ echo {shlex.quote(message)} >&2; exit {GUARD_EXIT}; }}"
+
+
 def _check_cwd(workspace: Path, cwd: str | None) -> str:
     if cwd is None:
         return str(workspace)
@@ -155,10 +227,12 @@ def build_argv(
     fsize_mb: int = 1024,
     tty: str | None = None,
     program: list[str] | None = None,
+    protect_learned: bool = False,
 ) -> list[str]:
     """`fsize_mb` is the largest file the jail may write; 0 lets it read and delete but not write.
     `tty` is the device path of a pseudo terminal the caller opened for this jail alone.
-    `program` is an argv run in place of the script, found on the jail's PATH and never through a shell."""
+    `program` is an argv run in place of the script, found on the jail's PATH and never through a shell.
+    `protect_learned` mounts the workspace's learned files read-only, for the agent's own commands."""
     workspace = workspace_dir(settings, workspace_id)
     home = home_dir(settings, workspace_id)
     if lib64_exists is None:
@@ -203,6 +277,12 @@ def build_argv(
         "-E", "GIT_AUTHOR_NAME=Echo", "-E", "GIT_AUTHOR_EMAIL=agent@echo.local",
         "-E", "GIT_COMMITTER_NAME=Echo", "-E", "GIT_COMMITTER_EMAIL=agent@echo.local",
     ]
+    guard = None
+    if protect_learned:
+        # After the workspace mount, so these cover its paths.
+        mounts, expected = learned_mounts(workspace)
+        argv += mounts
+        guard = _guard(expected)
     if script:
         # The command file, at the same path as outside; the jail sees no other file in its directory.
         argv += ["-R", str(script)]
@@ -229,7 +309,13 @@ def build_argv(
     argv.append("--disable_clone_newnet")
     if program:
         # env looks the program up on the jail's PATH, as a shell would, without parsing anything.
-        argv += ["--", "/usr/bin/env", "--", *program]
+        if guard:
+            argv += ["--", "/bin/sh", "-c", f'{guard}\nexec /usr/bin/env -- "$@"', "sh", *program]
+        else:
+            argv += ["--", "/usr/bin/env", "--", *program]
+    elif guard:
+        # The guard is the runner's own text; the command is still only read by the shell from its file.
+        argv += ["--", "/bin/sh", "-c", f'{guard}\nexec /bin/sh "$0"', str(script)]
     else:
         # The command is only ever read by the shell inside the jail, never parsed outside it.
         argv += ["--", "/bin/sh", str(script)]

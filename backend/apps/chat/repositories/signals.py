@@ -29,6 +29,7 @@ turn_signals = sa.Table(
     sa.Column("agent_changed", sa.JSON),
     sa.Column("user_changed", sa.JSON),
     sa.Column("overlapped", sa.Boolean),
+    sa.Column("held_back", sa.JSON),
     sa.Column("truncated", sa.Boolean),
     sa.Column("ended_at", sa.DateTime(timezone=True)),
 )

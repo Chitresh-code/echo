@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { apply, fromTurns } from './Chat'
+import { apply, fromTurns, learnedItems } from './Chat'
 
 const usage = { inputTokens: 1, outputTokens: 2, cacheReadInputTokens: 0, cacheWriteInputTokens: 0 }
 
@@ -18,6 +18,25 @@ describe('apply', () => {
     const m = apply({ role: 'agent', parts: [] }, { event: 'done', data: { stopReason: 'end_turn', usage, learned: ['weekly-report'] } })
     expect(m.learned).toEqual(['weekly-report'])
     expect(apply({ role: 'agent', parts: [] }, { event: 'done', data: { stopReason: 'end_turn', usage } }).learned).toBeUndefined()
+  })
+
+  it('lists remembered items once each beside the changed skills, and keeps what was put back', () => {
+    const remembered = [
+      { kind: 'skill' as const, name: 'weekly-report' },
+      { kind: 'skill' as const, name: 'deploy' },
+      { kind: 'agents_md' as const, name: 'AGENTS.md' },
+      { kind: 'note' as const, name: 'Release day' },
+    ]
+    const held_back = [{ path: 'AGENTS.md', restored: true }]
+    const m = apply({ role: 'agent', parts: [] }, { event: 'done', data: { stopReason: 'end_turn', usage, learned: ['weekly-report'], remembered, held_back } })
+    expect(m.heldBack).toEqual(held_back)
+    expect(learnedItems(m).map((i) => [i.label, i.path])).toEqual([
+      ['weekly-report', '.agent/skills/weekly-report/SKILL.md'],
+      ['deploy', '.agent/skills/deploy/SKILL.md'],
+      ['AGENTS.md', 'AGENTS.md'],
+      ['note “Release day”', undefined],
+    ])
+    expect(learnedItems({ role: 'agent', parts: [] })).toEqual([])
   })
 
   it('puts what a call acted on and whether it failed on its row', () => {

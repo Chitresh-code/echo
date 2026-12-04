@@ -535,3 +535,60 @@ def test_local_mcp_server_runs_in_the_jail(client, live_settings, local_server):
     assert [r["reached"] for r in results] == [False, False]
     assert results[0]["uid"] == jail.JAIL_UID and results[0]["key"] == "k" and results[0]["cwd"] == str(jail.workspace_dir(live_settings, ws))
     assert lines[-1]["exit"] == 0
+
+
+def test_learned_files_are_read_only_to_protected_commands(client, live_settings):
+    ws = new_ws(client)
+    run(client, ws, "mkdir -p .agent/skills/a && echo one > .agent/skills/a/SKILL.md && echo rules > AGENTS.md && echo n > .agent/note.md")
+    write = ("echo two >> .agent/skills/a/SKILL.md; echo $?; echo x >> AGENTS.md; echo $?; mkdir .agent/skills/b; echo $?; "
+             "rm .agent/note.md; echo $?; mv .agent moved; echo $?; mv AGENTS.md gone.md; echo $?; echo ok > other; echo $?")
+    out, _, end = run(client, ws, write, protect_learned=True)
+    codes = out.split()
+    assert all(code != "0" for code in codes[:6]) and codes[6] == "0", out
+    assert end["exit_code"] == 0
+    path = live_settings.data_dir / "workspaces" / ws
+    assert (path / ".agent/skills/a/SKILL.md").read_text() == "one\n" and (path / "AGENTS.md").read_text() == "rules\n"
+    # Reading still works, and the same writes without the flag (the user's own routes) succeed.
+    out, _, _ = run(client, ws, "cat AGENTS.md", protect_learned=True)
+    assert out == "rules\n"
+    out, _, _ = run(client, ws, "echo two >> .agent/skills/a/SKILL.md && echo x >> AGENTS.md && echo done")
+    assert out.strip() == "done"
+
+
+def test_a_linked_agent_folder_refuses_protected_commands(client, live_settings):
+    ws = new_ws(client)
+    run(client, ws, "rm -rf .agent && mkdir elsewhere && ln -s elsewhere .agent")
+    r = client.post(f"/workspaces/{ws}/exec", json={"command": "touch .agent/x", "timeout": 10, "protect_learned": True})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "learned_unprotectable"
+    assert not (live_settings.data_dir / "workspaces" / ws / "elsewhere" / "x").exists()
+
+
+@pytest.mark.parametrize("absolute", [True, False])
+def test_a_folder_swapped_after_the_check_stops_the_command(client, live_settings, absolute):
+    """The mount source is resolved by nsjail after the runner checked it. A link swapped in
+    between either fails the mount (an absolute link) or is caught by the guard in the jail (a
+    relative one); either way the command never runs."""
+    ws = new_ws(client)
+    path = live_settings.data_dir / "workspaces" / ws
+    script = jail.write_script(live_settings, "touch .agent/x; echo ran")
+    argv = jail.build_argv(live_settings, ws, script, 10, protect_learned=True)
+    (path / ".agent").rename(path / ".agent-old")
+    (path / "decoy").mkdir()
+    os.symlink(path / "decoy" if absolute else "decoy", path / ".agent")
+    r = subprocess.run(argv, capture_output=True, text=True)
+    script.unlink()
+    assert r.returncode != 0 and "ran" not in r.stdout and not (path / "decoy" / "x").exists()
+    if not absolute:
+        assert r.returncode == jail.GUARD_EXIT and "could not protect" in r.stderr
+
+
+def test_a_protected_process_cannot_write_learned_files(client, live_settings):
+    ws = new_ws(client)
+    r = client.post(f"/workspaces/{ws}/processes", json={"name": "w", "command": "touch .agent/x; echo $? > status", "protect_learned": True})
+    assert r.status_code == 200, r.text
+    path = live_settings.data_dir / "workspaces" / ws
+    for _ in range(50):
+        if (path / "status").exists() and (path / "status").read_text().strip():
+            break
+        time.sleep(0.1)
+    assert (path / "status").read_text().strip() != "0" and not (path / ".agent" / "x").exists()

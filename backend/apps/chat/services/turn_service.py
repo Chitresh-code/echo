@@ -35,6 +35,8 @@ logger = logging.getLogger(__name__)
 Snapshot = Callable[[], Awaitable[Probe]]
 # The files that differ between two of those trees, or None when that cannot be told.
 TreeDiff = Callable[[str | None, str | None], Awaitable[list[dict] | None]]
+# Puts AGENTS.md back as the start probe found it, returning what the agent left there.
+PutBack = Callable[[Probe], Awaitable[dict]]
 # Builds the turn's agent with its subagent reporter, its approval gate, its started MCP servers and
 # the hook recording its signals.
 MakeAgent = Callable[[Delegation, Approvals, TurnMcp | None, TurnSignals], Agent]
@@ -181,6 +183,7 @@ async def _probe(snapshot: Snapshot | None) -> Probe | None:
 async def _run(
     make_agent: MakeAgent, prompt: str, timeout: int, cancel: threading.Event, queue: asyncio.Queue, snapshot: Snapshot | None, gate: Approvals,
     signals: TurnSignals, mcp: TurnMcp | None = None, save_mcp: Callable[[dict], None] = lambda changes: None, meter: Meter | None = None,
+    hold_back: Callable[[], Awaitable[None]] | None = None,
 ) -> None:
     seen_tools: set[str] = set()
     loop = asyncio.get_running_loop()
@@ -213,6 +216,12 @@ async def _run(
                     before, after = (signals.start and signals.start.skills), (signals.end and signals.end.skills)
                     if before is not None and after is not None:
                         done["learned"] = changed_skills(before, after)
+                    if signals.remembered:
+                        done["remembered"] = list(signals.remembered)
+                    if hold_back is not None:
+                        await hold_back()
+                        if (held := signals.held_back) and "restored" in held:
+                            done["held_back"] = [{"path": held["path"], "restored": held["restored"]}]
                     await queue.put(message("done", done))
     except TimeoutError:
         logger.warning("Turn stopped at its %s second limit", timeout)
@@ -267,6 +276,7 @@ def start_turn(
     mcp: TurnMcp | None = None,
     meter: Meter | None = None,
     credential_id: str | None = None,
+    put_back: PutBack | None = None,
 ) -> LiveTurn:
     """Starts a turn that runs until it ends, is stopped or the api shuts down. Its rows are only
     queued, never awaited, so the stream starts at once. `previous` is the workspace's last turn
@@ -292,14 +302,16 @@ def start_turn(
     turn.gate = Approvals(agent_id, user_id, approval_mode, lambda sse: loop.call_soon_threadsafe(queue.put_nowait, sse))
     # Subagents can report from the harness's background thread.
     turn.signals = TurnSignals(Delegation(lambda sse: loop.call_soon_threadsafe(queue.put_nowait, sse)))
+    turn.signals.prompt = prompt
     save_mcp = lambda changes: writer.put(mcp_service.save_changes(get_settings(), user_id, changes))  # noqa: E731
-    turn.task = asyncio.create_task(_run(make_agent, prompt, timeout, turn.cancel, queue, snapshot, turn.gate, turn.signals, mcp, save_mcp, meter))
+    hold_back = (lambda: _hold_back(turn, put_back)) if put_back else None
+    turn.task = asyncio.create_task(_run(make_agent, prompt, timeout, turn.cancel, queue, snapshot, turn.gate, turn.signals, mcp, save_mcp, meter, hold_back))
     # A task cancelled before it first runs never reaches _run's finally; this ends the pump anyway (a second None is skipped).
     turn.task.add_done_callback(lambda _: queue.put_nowait(None))
     # Not cancelled with the turn: each bounds its own time, and its result (a workspace's name)
     # should land even if the turn is stopped.
     turn.side = [asyncio.create_task(_side(work, queue)) for work in side_tasks]
-    _pumps.add(pump := asyncio.create_task(_pump(turn, queue, writer, meter, credential_id, snapshot, diff)))
+    _pumps.add(pump := asyncio.create_task(_pump(turn, queue, writer, meter, credential_id, snapshot, diff, hold_back)))
     pump.add_done_callback(_pumps.discard)
     return turn
 
@@ -332,7 +344,7 @@ def _flush(turn: LiveTurn, writer: Writer) -> None:
 
 async def _pump(
     turn: LiveTurn, queue: asyncio.Queue, writer: Writer, meter: Meter | None = None, credential_id: str | None = None,
-    snapshot: Snapshot | None = None, diff: TreeDiff | None = None,
+    snapshot: Snapshot | None = None, diff: TreeDiff | None = None, hold_back: Callable[[], Awaitable[None]] | None = None,
 ) -> None:
     """Hands the turn's events to the pages reading it and to the writer, then records how it ended."""
     loop = asyncio.get_running_loop()
@@ -392,7 +404,7 @@ async def _pump(
                 # After every page has been told the turn ended, so the probes and diffs delay nobody;
                 # queued before the end, so the record is stored by the time the turn stops showing as running.
                 try:
-                    row = await _signals_row(turn, snapshot, diff)
+                    row = await _signals_row(turn, snapshot, diff, hold_back)
                     writer.put(lambda db: signal_rows.add(db, row))
                 except Exception:
                     logger.warning("Could not record the turn's signals", exc_info=True)
@@ -400,13 +412,17 @@ async def _pump(
             writer.put(lambda db: chats.end_turn(db, turn.id, status, usage, truncated, at), then=lambda: _live.pop(turn.id, None))
 
 
-async def _signals_row(turn: LiveTurn, snapshot: Snapshot | None, diff: TreeDiff | None) -> dict:
+async def _signals_row(
+    turn: LiveTurn, snapshot: Snapshot | None, diff: TreeDiff | None, hold_back: Callable[[], Awaitable[None]] | None = None,
+) -> dict:
     s = turn.signals
     # A turn that did not reach done is probed here, so a stopped or failed turn's changes are kept
     # too. Not at shutdown, which waits only briefly for turns to record their end.
     # shortcut: an interrupted turn has no end tree, so the next turn cannot tell what changed between them; probe at startup for turns left without one if that matters.
     if s.end is None and turn.status != "interrupted":
         s.end = await _probe(snapshot)
+    if hold_back is not None and turn.status != "interrupted":
+        await hold_back()
     start, end = s.start or Probe(None, None, None), s.end or Probe(None, None, None)
     agent_changed = user_changed = None
     if diff is not None and turn.status != "interrupted":
@@ -426,8 +442,37 @@ async def _signals_row(turn: LiveTurn, snapshot: Snapshot | None, diff: TreeDiff
         "turn_id": turn.id, "agent_id": turn.agent_id, "skills": skills, "agents_md": start.agents_md,
         "ended": "timeout" if timed_out else turn.status, **s.counts(), "retries": s.retries(),
         "tree_start": start.tree, "tree_end": end.tree, "agent_changed": agent_changed, "user_changed": user_changed,
-        "overlapped": turn.overlapped, "ended_at": turn.ended_at,
+        "overlapped": turn.overlapped, "held_back": s.held_back, "ended_at": turn.ended_at,
     }
+
+
+def agents_md_changed(start: Probe | None, end: Probe | None, remembered: list[dict]) -> bool:
+    """Whether the turn changed an AGENTS.md the read-only mount could not cover (there was none, or
+    it was a link) without the remember tool. Unknown either way counts as unchanged."""
+    if start is None or end is None or start.agents_md_kind not in ("missing", "link") or end.agents_md_kind is None:
+        return False
+    if any(item["kind"] == "agents_md" for item in remembered):
+        return False
+    return (start.agents_md_kind, start.agents_md, start.agents_md_link) != (end.agents_md_kind, end.agents_md, end.agents_md_link)
+
+
+async def _hold_back(turn: LiveTurn, put_back: PutBack) -> None:
+    s = turn.signals
+    # Marked first, so done and the record never both restore.
+    if s.held_back_checked:
+        return
+    s.held_back_checked = True
+    if not agents_md_changed(s.start, s.end, s.remembered):
+        return
+    if turn.overlapped:
+        # Another turn shares the files, so the change may be its own (or its remember); left alone.
+        s.held_back = {"path": "AGENTS.md", "skipped": "overlapped"}
+        return
+    try:
+        s.held_back = await put_back(s.start)
+    except Exception:
+        logger.warning("Could not put AGENTS.md back", exc_info=True)
+        s.held_back = {"path": "AGENTS.md", "restored": False, "agent_link": None, "agent_text": None}
 
 
 async def _safe_diff(diff: TreeDiff, a: str | None, b: str | None) -> list[dict] | None:

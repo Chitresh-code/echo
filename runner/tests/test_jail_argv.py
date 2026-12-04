@@ -103,3 +103,70 @@ def test_file_size_limit_and_full_workspace(settings, ws_id):
     # A workspace over its disk limit: nothing can be written, and git status must not try to.
     argv = jail.build_argv(settings, ws_id, SCRIPT, 10, lib64_exists=False, fsize_mb=0)
     assert _pairs(argv, "--rlimit_fsize") == ["0"] and "GIT_OPTIONAL_LOCKS=0" in _pairs(argv, "-E")
+
+
+def _workspace(settings, ws_id):
+    ws = jail.workspace_dir(settings, ws_id)
+    ws.mkdir(parents=True)
+    return ws
+
+
+def test_no_learned_mounts_without_the_flag(settings, ws_id):
+    ws = _workspace(settings, ws_id)
+    argv = jail.build_argv(settings, ws_id, SCRIPT, 5)
+    assert not any(".agent" in a for a in argv)
+    assert argv[-3:] == ["--", "/bin/sh", str(SCRIPT)]
+    assert not (ws / ".agent").exists()
+
+
+def test_learned_files_are_mounted_read_only(settings, ws_id):
+    ws = _workspace(settings, ws_id)
+    (ws / ".agent" / "skills").mkdir(parents=True)
+    (ws / "AGENTS.md").write_text("rules")
+    argv = jail.build_argv(settings, ws_id, SCRIPT, 5, protect_learned=True)
+    ro = _pairs(argv, "-R")
+    assert f"{ws}/.agent" in ro and f"{ws}/AGENTS.md" in ro
+    # After the workspace's own mount, so they cover its paths.
+    assert argv.index(f"{ws}/.agent") > argv.index(str(ws))
+    # The command runs only after the guard has checked each mount is the folder checked here.
+    info = (ws / ".agent").stat()
+    assert argv[-4:-2] == ["/bin/sh", "-c"] and argv[-1] == str(SCRIPT)
+    assert f"{info.st_dev}:{info.st_ino}" in argv[-2] and 'exec /bin/sh "$0"' in argv[-2]
+
+
+def test_missing_skills_folder_is_created(settings, ws_id):
+    ws = _workspace(settings, ws_id)
+    argv = jail.build_argv(settings, ws_id, SCRIPT, 5, protect_learned=True)
+    assert (ws / ".agent" / "skills").is_dir()
+    # A missing AGENTS.md is not created; the api's end of turn check covers it.
+    assert not (ws / "AGENTS.md").exists() and f"{ws}/AGENTS.md" not in _pairs(argv, "-R")
+
+
+@pytest.mark.parametrize("which", [".agent", ".agent/skills"])
+def test_a_linked_learned_folder_is_refused(settings, ws_id, tmp_path, which):
+    ws = _workspace(settings, ws_id)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    if which == ".agent/skills":
+        (ws / ".agent").mkdir()
+    (ws / which).symlink_to(outside)
+    with pytest.raises(jail.JailError) as error:
+        jail.build_argv(settings, ws_id, SCRIPT, 5, protect_learned=True)
+    assert error.value.code == "learned_unprotectable" and error.value.status == 409
+    assert list(outside.iterdir()) == []
+
+
+def test_a_linked_agents_md_is_not_mounted(settings, ws_id, tmp_path):
+    ws = _workspace(settings, ws_id)
+    (tmp_path / "elsewhere.md").write_text("x")
+    (ws / "AGENTS.md").symlink_to(tmp_path / "elsewhere.md")
+    argv = jail.build_argv(settings, ws_id, SCRIPT, 5, protect_learned=True)
+    assert not any("AGENTS.md" in a or "elsewhere" in a for a in _pairs(argv, "-R"))
+
+
+def test_a_protected_program_runs_after_the_guard(settings, ws_id):
+    _workspace(settings, ws_id)
+    argv = jail.build_argv(settings, ws_id, None, 5, program=["npx", "server; rm -rf /"], protect_learned=True)
+    # The program's words stay separate arguments, never part of the shell text.
+    assert argv[-2:] == ["npx", "server; rm -rf /"] and argv[-3] == "sh"
+    assert 'exec /usr/bin/env -- "$@"' in argv[-4]

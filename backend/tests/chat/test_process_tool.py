@@ -27,7 +27,7 @@ async def test_start_reports_status_ports_and_first_log_lines(process, fake_runn
     status, data = await call(process, action="start", name="web", command="npm run dev", cwd="app")
     assert status == "success"
     assert data["process"]["status"] == "running" and data["ports"] == [5173] and "VITE ready" in data["log"]
-    assert fake_runner.process_calls[0] == ("POST", WS, None, {"name": "web", "command": "npm run dev", "cwd": "app"})
+    assert fake_runner.process_calls[0] == ("POST", WS, None, {"name": "web", "command": "npm run dev", "cwd": "app", "protect_learned": True})
     assert ("logs", WS, "web", module.START_LOG_LINES) in fake_runner.process_calls
 
 

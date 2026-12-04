@@ -1,6 +1,9 @@
 import { unwrap } from './client'
 import type { ApprovalDecision, Usage } from './types'
 
+export type Remembered = { kind: 'note' | 'skill' | 'agents_md'; name: string }
+export type HeldBack = { path: string; restored: boolean }
+
 export type PlanItem = { text: string; status: 'pending' | 'in_progress' | 'completed' }
 
 /** A tool call waiting for the user. `subagent` is the task of the subagent that made it, or null;
@@ -34,7 +37,12 @@ export type TurnEvent =
   // The skill a finished skills tool call loaded, sent after that call's tool row.
   | { event: 'skill'; data: { id: string; name: string } }
   // learned: skill folders the turn changed; missing when they could not be compared.
-  | { event: 'done'; data: { stopReason: string; usage: Usage; learned?: string[] } }
+  // remembered: what the user asked the agent to keep this turn. held_back: AGENTS.md the agent
+  // changed without being asked, put back at the end of the turn when restored is true.
+  | {
+      event: 'done'
+      data: { stopReason: string; usage: Usage; learned?: string[]; remembered?: Remembered[]; held_back?: HeldBack[] }
+    }
   | { event: 'error'; data: { code: string; message: string; request_id?: string } }
   // Someone pressed Stop, in this tab or another.
   | { event: 'stopped'; data: Record<string, never> }

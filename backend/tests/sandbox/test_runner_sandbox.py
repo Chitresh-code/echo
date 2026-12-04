@@ -118,3 +118,10 @@ async def test_binary_file_round_trips_through_the_real_runner():
     async with runner_client(socket_path) as client:
         (await client.delete(f"/workspaces/{ws}")).raise_for_status()
 
+
+
+async def test_only_a_protected_sandbox_asks_for_read_only_learned_files(fake_runner):
+    fake_runner.lines = [{"exit_code": 0, "timed_out": False}]
+    await collect(RunnerSandbox(WS, fake_runner.socket_path, 120))
+    await collect(RunnerSandbox(WS, fake_runner.socket_path, 120, protect_learned=True))
+    assert "protect_learned" not in fake_runner.requests[0] and fake_runner.requests[1]["protect_learned"] is True

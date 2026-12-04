@@ -43,20 +43,21 @@
     <article>
       <p class="crumb">Using Echo</p>
       <h1>Teaching your agent</h1>
-      <p class="lede">An agent learns from your corrections. It writes each one down as a skill in its workspace, and you can read, change or remove anything it learned.</p>
+      <p class="lede">An agent keeps what you ask it to keep: a skill, a note or the workspace's house rules. You can read, change or remove anything it learned.</p>
 
-      <h2 id="skills">Corrections become skills</h2>
-      <p>When you correct the agent or show it how you want something done, it saves that as a <b>skill</b>: a file called <code>SKILL.md</code> with the steps, plus any scripts it needs, in a folder of its own under <code>.agent/skills/</code> in the workspace. It tells you in one line what it learned, and from your next message it uses the skill whenever the task fits.</p>
+      <h2 id="skills">Ask it to make a skill</h2>
+      <p>When you have corrected the agent or shown it how you want something done, tell it to remember that, for example "save this as a skill" or "remember this for next time". It saves the steps as a <b>skill</b>: a file called <code>SKILL.md</code>, plus any scripts it needs, in a folder of its own under <code>.agent/skills/</code> in the workspace. From your next message it uses the skill whenever the task fits.</p>
+      <p>The agent saves only what you asked for in your own message. It does not decide by itself what to keep: it has to quote your words asking for it, and Echo checks they are in your message. In <b>Ask before tools</b> mode you approve the save like any other change, which is what protects you when the agent has read a web page or a file that tries to steer it. Skills and house rules are committed to the workspace's history on their own, named "Remember skill release-notes (asked in chat)" for example, so one revert undoes one.
       <div class="pair">
         <figure>
           <div class="mock" aria-hidden="true">
             <div class="mock-body">
-              <div class="bubble you">Leave internal refactors out of the changelog. Readers only care about what changed for them.</div>
-              <div class="bubble">Understood. I removed the two refactor entries and saved this in the <code>release-notes</code> skill.</div>
+              <div class="bubble you">Leave internal refactors out of the changelog. Readers only care about what changed for them. Save that as a skill.</div>
+              <div class="bubble">Done. I removed the two refactor entries and saved the steps as the <code>release-notes</code> skill.</div>
               <div class="learned"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg> Learned: <code>release-notes</code></div>
             </div>
           </div>
-          <figcaption class="mock-caption">You correct it once.</figcaption>
+          <figcaption class="mock-caption">You correct it once and ask it to keep that.</figcaption>
         </figure>
         <figure>
           <pre class="skillmd" aria-hidden="true"><code><span class="c">---</span>
@@ -76,8 +77,13 @@
           <figcaption class="mock-caption">It writes the steps down as <code>.agent/skills/release-notes/SKILL.md</code>.</figcaption>
         </figure>
       </div>
-      <p>The <b>Learned</b> line is worked out by comparing the skill files before and after each reply, so it shows what really changed, even if the agent does not mention it. Click a skill name in it to open the file.</p>
-      <div class="tip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.3h6c0-1 .4-1.8 1-2.3A7 7 0 0 0 12 2z"/></svg><p>Watch for the Learned line. It appears only when a skill really changed. No line means nothing was saved: ask the agent to save the correction as a skill.</p></div>
+      <p>The <b>Learned</b> line under the reply lists what was kept: skills whose files changed, <code>AGENTS.md</code> and notes by their title. Click a skill or <code>AGENTS.md</code> to open the file.</p>
+      <div class="tip"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.3h6c0-1 .4-1.8 1-2.3A7 7 0 0 0 12 2z"/></svg><p>No Learned line means nothing was saved. If you wanted it kept, say so in your next message.</p></div>
+
+      <h2 id="read-only">Learned files are read-only to the agent</h2>
+      <p>While it works on a message, the agent and its helpers see <code>.agent/</code> and <code>AGENTS.md</code> read-only, so nothing it reads along the way can change what it knows. If it tries to write there, the command fails and it tells you. Your own editor, uploads and terminal can change these files as usual.</p>
+      <p>A read-only file can only protect a file that exists. When a workspace has no <code>AGENTS.md</code>, or its <code>AGENTS.md</code> is a link to another file, and the agent creates or changes it without being asked, Echo puts it back when the reply ends and says so under the reply. The agent's version is kept with that reply's record. If the agent tells you a command failed because of a read-only file, for example while switching branches, do that step yourself in the terminal.</p>
+      <p>If <code>.agent</code> or <code>.agent/skills</code> is a link to another folder, Echo cannot protect it, so the agent's commands are refused with a message saying so. Replace the link with a real folder to go on.</p>
 
       <h2 id="see-what-it-knows">See what it knows</h2>
       <p>The <b>Skills</b> tab in the workspace's files panel lists every skill with its name and when the agent uses it. Click one to open its <code>SKILL.md</code> in the editor, where you can change it like any file. The agent picks up your edit on its next message.</p>
@@ -96,11 +102,11 @@
           <li class="err"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></svg> Not loaded</li>
         </ul>
       </figure>
-      <p>Hover a mark to see what is wrong. You do not have to fix it yourself: the agent is told about both kinds of problem at the start of its next message so it can repair the skill.</p>
-      <p>To make the agent forget a skill, ask it to remove the skill in the chat. The Learned line shows the removal.</p>
+      <p>Hover a mark to see what is wrong. The agent is told about both kinds of problem at the start of its next message and tells you which skills they are; fix the file in the editor, or ask the agent to fix it and keep the change.</p>
+      <p>To make the agent forget a skill, delete its folder in the <b>Files</b> tab.</p>
 
       <h2 id="notes">Notes, and making it forget</h2>
-      <p>Besides skills, the agent keeps short <b>notes</b> from each chat: facts and context worth remembering, such as where things are or what you decided. It searches them when they are relevant. The <b>Notes</b> tab lists them, newest first.</p>
+      <p>Besides skills, the agent keeps short <b>notes</b> when you ask it to remember a fact, such as where things are or what you decided. A note's first line is its title, and a second note with the same title adds to it. The agent searches its notes when they are relevant. The <b>Notes</b> tab lists them, newest first. Notes made automatically by versions before 0.19 stay and are still searched.</p>
       <figure>
         <div class="mock" aria-hidden="true">
           <div class="tabs"><span>Files</span><span>Skills</span><span class="on">Notes</span></div>
@@ -113,7 +119,7 @@
       <p>Click the bin on a note, then <b>Forget</b>, and the note is deleted for good: the agent no longer remembers it. <b>Keep</b> leaves it as it is.</p>
 
       <h2 id="agents-md">House rules for the workspace</h2>
-      <p>For conventions about the workspace itself, such as how to run things or where files go, put an <code>AGENTS.md</code> file at the root of the workspace. The agent reads it at the start of every message and keeps it up to date.</p>
+      <p>For conventions about the workspace itself, such as how to run things or where files go, put an <code>AGENTS.md</code> file at the root of the workspace. The agent reads it at the start of every message. Edit it yourself, or ask the agent to add something to it.</p>
       <nav class="pager" aria-label="Previous and next">
         <a class="prev" href="first-agent.html"><small>Previous</small>Your first workspace</a>
         <a class="next" href="chatting.html"><small>Next</small>Chatting</a>

@@ -27,7 +27,7 @@
         <div>
           <span class="pill">User guide</span>
           <h1>An agent harness<br><em>that improves itself.</em></h1>
-          <p class="lede">Echo runs agents in the browser, each with its own workspace, tools and model. Every agent learns from its runs and refines its own skills, instructions and memory, so it gets better with use.</p>
+          <p class="lede">Echo runs agents in the browser, each with its own workspace, tools and model. Every agent keeps the skills, house rules and notes you teach it, so it gets better with use.</p>
           <div class="actions">
             <a class="btn primary big" href="first-agent.html">Make your first agent <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
             <a class="btn big" href="#how-it-learns">See how it learns</a>
@@ -37,11 +37,11 @@
           <div class="mock" aria-hidden="true">
             <div class="mock-bar"><span class="tile"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4M9 13h.01M15 13h.01M9 17h6"/></svg></span><b>Release notes</b><span class="muted">Keep CHANGELOG.md current</span></div>
             <div class="mock-body">
-              <div class="bubble you">Group the entries under Added, Changed and Fixed, and leave out internal refactors.</div>
+              <div class="bubble you">Group the entries under Added, Changed and Fixed, and leave out internal refactors. Remember that.</div>
               <div class="tool">read</div>
               <div class="tool">edit</div>
               <div class="tool">write</div>
-              <div class="bubble">Done. CHANGELOG.md now groups entries by type and skips refactors. I saved this as the <code>release-notes</code> skill, so I will do it this way next time.</div>
+              <div class="bubble">Done. CHANGELOG.md now groups entries by type and skips refactors. As you asked, I saved this as the <code>release-notes</code> skill, so I will do it this way next time.</div>
               <div class="learned"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V3H6.5A2.5 2.5 0 0 0 4 5.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/></svg> Learned: <code>release-notes</code></div>
             </div>
           </div>
@@ -53,17 +53,17 @@
     <section class="band" id="how-it-learns">
       <div class="wrap">
         <p class="eyebrow">How it learns</p>
-        <h2>Every correction makes the next time better</h2>
-        <p class="lede">You do not write instructions up front. You work with the agent the way you would with a new colleague, and it writes down what you taught it.</p>
+        <h2>Every correction you keep makes the next time better</h2>
+        <p class="lede">You do not write instructions up front. You work with the agent the way you would with a new colleague, and when it gets something right, you tell it to keep it.</p>
         <figure class="diagram">
           <ol class="loop">
             <li><b>You give it work</b><small>Ask for the work in a chat, as you would brief a colleague.</small></li>
-            <li><b>You correct it</b><small>Say what to change, and why if it helps.</small></li>
+            <li><b>You correct it</b><small>Say what to change, and why if it helps, and ask it to remember.</small></li>
             <li class="hot"><b>It saves a skill</b><small>The steps go into its workspace, and a Learned line under the reply shows it.</small></li>
             <li><b>It uses the skill next time</b><small>In every later chat it follows its skills first.</small></li>
           </ol>
           <div class="loop-back"><span>next time, done your way</span></div>
-          <figcaption>The loop runs every time you correct the agent. <a href="teaching.html">Teaching your agent</a> shows what a skill looks like and how to check it.</figcaption>
+          <figcaption>The loop runs every time you ask the agent to keep a correction. <a href="teaching.html">Teaching your agent</a> shows what a skill looks like and how to check it.</figcaption>
         </figure>
       </div>
     </section>
@@ -93,7 +93,7 @@
         <ol class="steps">
           <li><h3>Sign in and add a key</h3><p>Sign in with your Microsoft work account, then add a key from Anthropic, OpenAI, Google or a compatible service.</p></li>
           <li><h3>Ask for the work</h3><p>Type it into the box on the home screen. Each message there starts a new workspace, named for you.</p></li>
-          <li><h3>Correct it</h3><p>Say what to change until it is right. It keeps what it learns.</p></li>
+          <li><h3>Correct it</h3><p>Say what to change until it is right, then ask it to remember how.</p></li>
         </ol>
         <p><a class="btn primary" href="first-agent.html">Start with your first workspace <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a></p>
       </div>

@@ -4,6 +4,7 @@ Markdown file each in the api's data volume."""
 
 import logging
 import re
+import shlex
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -99,20 +100,29 @@ def delete_note(settings: Settings, agent_id: str, name: str) -> None:
 _HASH_SKILLS = f"[ -d {SKILLS_DIR} ] || exit 0; find {SKILLS_DIR} -type f -print0 | head -z -n 5000 | xargs -0 -r sha1sum"
 # The whole working copy as a git tree, tracked and untracked files alike and .gitignore honoured,
 # written through a copy of the index so the user's own staging is never touched. Copying the real
-# index keeps git's stat cache, so only changed files are hashed. With no index yet git starts a new
+# index keeps git's stat cache, so only changed files are hashed; -p keeps its time too, which git
+# needs to rehash a file changed in the same second the index was written. With no index yet git starts a new
 # one. The blobs it writes are ordinary loose objects that git's own gc removes once unreferenced.
-# The workspace's own git config could name an fsmonitor command; it would only run in the jail, but
-# the probe should not start one. Clean filters still apply, as they do to the user's own `git add`.
+# The workspace's own git config could name an fsmonitor command; the probe should not start one.
+# Clean filters still apply, as they do to the user's own `git add`; the probe runs with the learned
+# files read-only, so a filter the agent planted cannot write them either.
 _WRITE_TREE = (
-    'i=$(mktemp) && { cp .git/index "$i" 2>/dev/null || rm -f "$i"; '
+    'i=$(mktemp) && { cp -p .git/index "$i" 2>/dev/null || rm -f "$i"; '
     'GIT_INDEX_FILE="$i" git -c core.fsmonitor=false add -A >/dev/null 2>&1 && GIT_INDEX_FILE="$i" git write-tree; }; rm -f "$i"'
 )
 # One sandbox call before and after each turn. Each section starts with its marker line, so one that
 # fails leaves only its own part empty.
 _PROBE = (
     f"echo @@skills; ( {_HASH_SKILLS} ) 2>/dev/null && echo @@skills-ok; "
-    "echo @@agents_md; [ -f AGENTS.md ] && git hash-object AGENTS.md 2>/dev/null; "
-    f"echo @@tree; {_WRITE_TREE}; true"
+    f"echo @@tree; {_WRITE_TREE}; "
+    # What AGENTS.md is (and a link's target), so the end of a turn can put back one the read-only
+    # mount could not cover. Read after the tree, so a filter run by its `git add` cannot change it
+    # unseen, and hashed without filters, as the raw bytes a restore writes back. The blob is written
+    # into git when it can be, so a linked one can be restored.
+    "echo @@agents_md_kind; if [ -L AGENTS.md ]; then echo link; readlink AGENTS.md; elif [ -f AGENTS.md ]; then echo file; "
+    "elif [ -e AGENTS.md ]; then echo other; else echo missing; fi; "
+    "echo @@agents_md; [ -f AGENTS.md ] && { git hash-object --no-filters -w AGENTS.md || git hash-object --no-filters AGENTS.md; } 2>/dev/null; "
+    "true"
 )
 _OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 # Paths listed per change set; a turn that touches more (a generated folder) is still marked changed.
@@ -124,15 +134,18 @@ class Probe:
     """The workspace as a turn sees it. `skills` is path to checksum under the skills folder:
     checksums, not git status, so a change the agent already committed still counts. `agents_md` is
     the git blob id of AGENTS.md, and `tree` the git tree of the working copy. Each is None when it
-    could not be read (or, for AGENTS.md, when there is none)."""
+    could not be read (or, for AGENTS.md, when there is none). `agents_md_kind` is file, link, other
+    or missing, and `agents_md_link` a link's target."""
 
     skills: dict[str, str] | None
     agents_md: str | None
     tree: str | None
+    agents_md_kind: str | None = None
+    agents_md_link: str | None = None
 
 
 async def probe(settings: Settings, agent_id: str) -> Probe:
-    sandbox = RunnerSandbox(check_agent_id(agent_id), settings.runner_socket, settings.command_timeout)
+    sandbox = RunnerSandbox(check_agent_id(agent_id), settings.runner_socket, settings.command_timeout, protect_learned=True)
     result = await sandbox.execute(_PROBE)
     return parse_probe(result.stdout)
 
@@ -153,7 +166,40 @@ def parse_probe(stdout: str) -> Probe:
             digest, _, path = line.partition("  ")
             if path:
                 skills[path] = digest
-    return Probe(skills, _object_id(sections.get("agents_md")), _object_id(sections.get("tree")))
+    kind = sections.get("agents_md_kind") or [None]
+    return Probe(
+        skills, _object_id(sections.get("agents_md")), _object_id(sections.get("tree")),
+        kind[0] if kind[0] in ("file", "link", "other", "missing") else None,
+        "\n".join(kind[1:]) if kind[0] == "link" else None,
+    )
+
+
+# The agent's version of AGENTS.md kept with the turn, enough for any file the harness would show.
+HELD_BACK_MAX = 64 * 1024
+
+
+async def put_back_agents_md(settings: Settings, agent_id: str, start: Probe) -> dict:
+    """Puts AGENTS.md back as the turn found it: removed when there was none, or the link restored
+    and its file rewritten from the blob the start probe stored. Returns what the agent left there,
+    its text (only when it resolves inside the workspace) or a link's target, and whether it worked."""
+    restore = "rm -f -- AGENTS.md"
+    if start.agents_md_kind == "link":
+        restore += f" && ln -s -- {shlex.quote(start.agents_md_link or '')} AGENTS.md"
+        restore += f" && git cat-file blob {start.agents_md} > AGENTS.md" if start.agents_md else " && false"
+    sandbox = RunnerSandbox(check_agent_id(agent_id), settings.runner_socket, settings.command_timeout)
+    result = await sandbox.execute(
+        f"echo @@link; [ -L AGENTS.md ] && readlink AGENTS.md\n"
+        f'echo @@text; case "$(realpath AGENTS.md 2>/dev/null)" in "$PWD"/*) [ -f AGENTS.md ] && head -c {HELD_BACK_MAX} AGENTS.md;; esac\n'
+        f"echo; echo @@restore; ( {restore} ) 2>/dev/null && echo ok"
+    )
+    out = result.stdout
+    link, _, rest = out.partition("@@text\n")
+    text, _, restored = rest.rpartition("\n@@restore\n")
+    link = link.removeprefix("@@link\n").removesuffix("\n")
+    return {
+        "path": "AGENTS.md", "restored": restored.strip() == "ok",
+        "agent_link": link or None, "agent_text": None if link else text or None,
+    }
 
 
 def _object_id(lines: list[str] | None) -> str | None:

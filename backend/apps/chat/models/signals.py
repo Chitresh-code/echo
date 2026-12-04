@@ -62,6 +62,10 @@ class TurnSignals(BaseModel):
     user_changed: list[Change] | None
     # Another turn of the workspace ran at the same time, so the changes may be mixed.
     overlapped: bool
+    # AGENTS.md the agent changed without being asked, which the read-only mount could not stop (the
+    # turn started without one or with a link): path, restored, and what the agent left there
+    # (agent_text or agent_link). {"path", "skipped": "overlapped"} when another turn was running.
+    held_back: dict | None = None
     # Tool calls or their text were cut to the limits.
     truncated: bool
     ended_at: UtcDateTime

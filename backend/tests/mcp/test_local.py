@@ -75,6 +75,7 @@ async def test_a_turn_calls_a_local_tool_and_keeps_its_list(fake_runner, script)
     # The env values go to the runner's start request and nowhere else.
     [started] = fake_runner.mcp_starts
     assert started["workspace_id"] == WS and started["env"] == {"API_KEY": ENV_VALUE} and started["args"] == [script]
+    assert started["protect_learned"] is True  # it works for the agent, so it cannot change learned files either
     assert ENV_VALUE not in json.dumps(model.all_messages) + json.dumps(model.system_prompts) + json.dumps(turn.events)
     # The session is gone once the turn ends.
     await wait_for(lambda: not fake_runner.mcp, 5)

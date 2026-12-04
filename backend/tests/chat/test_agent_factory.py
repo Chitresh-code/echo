@@ -25,7 +25,10 @@ def test_build_agent(monkeypatch):
     kw = calls[0]
     assert isinstance(agent.sandbox, RunnerSandbox) and agent.sandbox.workspace_id == WS
     assert kw["session"] == {"id": CHAT, "dir": str(settings.data_dir / "sessions" / WS)}
-    assert kw["memory"] == {"dir": str(settings.data_dir / "memory" / WS)}
+    # The harness's own store layout, so earlier notes are found, but nothing extracts notes on its own.
+    [store] = kw["memory"]["stores"]
+    assert store.name == "memory" and store.extraction is None and store.writable
+    assert agent.sandbox.protect_learned
     assert kw["skills"] == [f"/data/workspaces/{WS}/.agent/skills"]
     assert kw["builtin_tools"]["web_fetch"] == {"transport": "curl", "model": side}
     # No programmatic_tool_caller, which would run model-written Python in the api process.
@@ -55,6 +58,9 @@ def test_build_agent(monkeypatch):
     # The agent knows which one it is and the job it is learning.
     assert 'You are "Payouts"' in agent.system_prompt and "<job>\nReconcile weekly payouts\n</job>" in agent.system_prompt
     assert "# Learning the job" in agent.system_prompt and "---\n   name: <name, the same as the folder>" in agent.system_prompt
+    # The agent no longer decides what to learn: learned files are read-only and only remember changes them.
+    assert "make it last" not in agent.system_prompt and "what you learned" not in agent.system_prompt
+    assert "read-only to you" in agent.system_prompt and "use the remember tool" in agent.system_prompt
 
 
 def test_instructions_without_a_job():
@@ -82,3 +88,14 @@ def test_agent_never_touches_the_workspace_on_the_api_side(monkeypatch, fake_run
     assert events[-1][0] == "done"
     assert touched == []
     assert any(".agent/skills" in r["command"] for r in fake_runner.requests)
+
+
+def test_only_a_recorded_turn_gets_remember_and_it_needs_approval():
+    from apps.chat.services.approvals import FREE
+    from apps.chat.services.signals import TurnSignals
+
+    delegation = Delegation(lambda sse: None)
+    side = providers.build_side_model("anthropic", "test-key", None, None)
+    model = providers.build_model("anthropic", "test-key", None, "claude-sonnet-5-5")
+    agent = agent_factory.build_agent(get_settings(), WS, CHAT, model, "anthropic/claude-sonnet-5-5", side, "A", "", delegation=delegation, signals=TurnSignals(delegation))
+    assert "remember" in agent.tool_names and "remember" not in FREE

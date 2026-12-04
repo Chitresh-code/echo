@@ -54,7 +54,7 @@ def to_sse(event: dict, seen_tools: set[str]) -> str | None:
 
 
 # The input keys that say what a call acted on, most telling first.
-DETAIL_KEYS = ("command", "path", "url", "task", "skill_name", "pattern", "name")
+DETAIL_KEYS = ("command", "path", "url", "task", "skill_name", "pattern", "name", "note")
 
 
 def detail(tool_input) -> str:

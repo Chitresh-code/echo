@@ -28,12 +28,16 @@ class ProcessRequest(BaseModel):
     command: str = Field(max_length=100_000)
     cwd: str | None = None
     env: dict[str, str] | None = None
+    # The agent's own commands: the workspace's learned files are read-only in the jail.
+    protect_learned: bool = False
 
 
 class McpStartRequest(BaseModel):
     command: str
     args: list[str] = []
     env: dict[str, str] = {}
+    # The agent's own commands: the workspace's learned files are read-only in the jail.
+    protect_learned: bool = False
 
 
 class TerminalRequest(BaseModel):
@@ -51,6 +55,8 @@ class ExecRequest(BaseModel):
     timeout: int | None = None
     cwd: str | None = None
     env: dict[str, str] | None = None
+    # The agent's own commands: the workspace's learned files are read-only in the jail.
+    protect_learned: bool = False
 
 
 def _error(status: int, code: str, message: str) -> JSONResponse:
@@ -89,11 +95,11 @@ def create_app(settings: jail.Settings) -> FastAPI:
         logger.error("Unhandled exception", exc_info=exc)
         return _error(500, "runner_error", "The runner failed.")
 
-    async def prepare(workspace_id: str, command: str, timeout: int, cwd=None, env=None, fsize_mb: int = 1024, tty: str | None = None) -> tuple[list[str], Path]:
+    async def prepare(workspace_id: str, command: str, timeout: int, cwd=None, env=None, fsize_mb: int = 1024, tty: str | None = None, protect_learned: bool = False) -> tuple[list[str], Path]:
         await net.ensure(settings, workspace_id)
         script = jail.write_script(settings, command)
         try:
-            return jail.build_argv(settings, workspace_id, script, timeout, cwd, env, fsize_mb=fsize_mb, tty=tty), script
+            return jail.build_argv(settings, workspace_id, script, timeout, cwd, env, fsize_mb=fsize_mb, tty=tty, protect_learned=protect_learned), script
         except BaseException:
             script.unlink()
             raise
@@ -177,7 +183,7 @@ def create_app(settings: jail.Settings) -> FastAPI:
         # Over the limit the jail can still read and delete, so the agent can clean up, but not write.
         full = used > limit
         # Built before the response starts, so a bad request is a 400, not a broken stream.
-        argv, script = await prepare(workspace_id, body.command, timeout, body.cwd, body.env, fsize_mb=0 if full else 1024)
+        argv, script = await prepare(workspace_id, body.command, timeout, body.cwd, body.env, fsize_mb=0 if full else 1024, protect_learned=body.protect_learned)
 
         async def lines() -> AsyncIterator[bytes]:
             # When the client disconnects, Starlette cancels this generator, and closing jail.run
@@ -212,7 +218,7 @@ def create_app(settings: jail.Settings) -> FastAPI:
         full = used > limit
 
         async def argv_for(timeout: int):
-            return await prepare(workspace_id, body.command, timeout, body.cwd, body.env, fsize_mb=0 if full else 1024)
+            return await prepare(workspace_id, body.command, timeout, body.cwd, body.env, fsize_mb=0 if full else 1024, protect_learned=body.protect_learned)
 
         note = usage.over_limit_message(used, limit) if full else ""
         process = await registry.start(workspace_id, body.name, body.command, argv_for, body.cwd, note)
@@ -251,7 +257,7 @@ def create_app(settings: jail.Settings) -> FastAPI:
         async def argv_for(program: list[str], timeout: int):
             await net.ensure(settings, workspace_id)
             # The server's env is checked like exec's; the jail sets the protected names after it.
-            return jail.build_argv(settings, workspace_id, None, timeout, None, body.env, fsize_mb=0 if full else 1024, program=program)
+            return jail.build_argv(settings, workspace_id, None, timeout, None, body.env, fsize_mb=0 if full else 1024, program=program, protect_learned=body.protect_learned)
 
         session = await servers.start(workspace_id, body.command, body.args, body.env, argv_for)
         return {"success": True, "data": {"id": session.id}}

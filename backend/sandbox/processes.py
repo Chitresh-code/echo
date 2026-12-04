@@ -31,7 +31,8 @@ def _base(workspace_id: str, name: str | None = None) -> str:
 
 async def start(socket_path: Path, workspace_id: str, name: str, command: str, cwd: str | None = None) -> dict:
     _base(workspace_id, name)  # the same name check, though the name travels in the body
-    return await _call(socket_path, "POST", _base(workspace_id), json={"name": name, "command": command, "cwd": cwd})
+    # Only the agent starts processes, so they always see the learned files read-only.
+    return await _call(socket_path, "POST", _base(workspace_id), json={"name": name, "command": command, "cwd": cwd, "protect_learned": True})
 
 
 async def list_all(socket_path: Path, workspace_id: str) -> dict:

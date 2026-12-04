@@ -8,6 +8,29 @@ Every change adds a line under the current version heading (the newest one, mark
 
 Until the first public release the major version stays 0. Each feature gets its own minor version (0.6.0, 0.7.0), and a fix shipped on its own between features gets the next patch version (0.6.1). When a version is finished, replace "in progress" with the date, set `version` in `backend/pyproject.toml` and `web/package.json` to it, and open the next heading above it marked "in progress" when work on the next one starts.
 
+## 0.19.0 (2026-12-04)
+
+### Added
+- A `remember` tool for when you ask the agent to remember something, make a skill or change `AGENTS.md`. It saves a note, a skill (its `SKILL.md` and up to nine more files) or the whole `AGENTS.md`, only when the agent quotes your request and those words are in your message of that turn, so the agent cannot save on its own initiative. In Ask mode you see each save before it happens. Subagents cannot use it, and in Ask mode you approve it like any other change. A skill is checked with the harness's own parser and refused with the reason when it would not load. Skills and `AGENTS.md` are committed on their own as "Remember skill <name> (asked in chat)" with hooks off, leaving anything you had staged as it was. The turn's `done` event lists what was remembered under `remembered`.
+- When a turn starts with no `AGENTS.md`, or with `AGENTS.md` as a link, the read-only mount cannot cover it. If the agent creates or changes it there without being asked, Echo puts it back at the end of the turn (removed, or the link and its file restored) and keeps the agent's version in the turn's signals under `held_back`, with whether the restore worked. The `done` event lists it under `held_back`. A turn that ran alongside another turn of the workspace is left alone and marked skipped, since the change may be the other turn's. Run migration `0008`.
+- The Learned line under a reply now also names remembered notes (by title) and `AGENTS.md`, and a line under the reply says when Echo put back an `AGENTS.md` the agent changed without being asked, or that it could not. A reloaded chat shows the same.
+- The user guide's Teaching your agent page explains asking the agent to remember, the read-only learned files and the put-back line.
+
+### Security
+- The runner can run a command with the workspace's learned files read-only: `exec`, `processes` and `mcp` take `protect_learned`, which mounts `.agent/` and a root `AGENTS.md` (when it is a regular file) read-only in the jail. `.agent/skills/` is created when missing so the mount covers it. A workspace whose `.agent` or `.agent/skills` is a link answers 409 `learned_unprotectable`, and the jail checks that what it mounted is the folder the runner checked before running anything, so a link swapped in at the last moment stops the command instead of exposing another folder. Rebuild the sandbox image.
+- Echo's own git commands that read the workspace (the probe at both ends of a turn, `remember`'s commit and the changes list in the files panel) also run with the learned files read-only, since the agent can write `.git/config` and a clean filter or fsmonitor command named there would otherwise run with them writable. The probe now hashes `AGENTS.md` without filters, after the tree.
+- An agent's turn (its shell, file tools, subagents, the processes it starts and its local MCP servers) now runs with the learned files read-only. A write to `.agent/` or `AGENTS.md` from a turn fails with "read-only file system". Your own editor, uploads and terminal are unchanged.
+
+### Changed
+- The agent no longer decides on its own what to learn. Its instructions no longer tell it to turn corrections into skills or to say what it learned in each summary; they say the learned files are kept by Echo and read-only to it. Broken skills are now reported to you instead of fixed by the agent.
+
+### Fixed
+- The workspace probe could miss a file changed in the same second as git's index was written, so a turn's changes could leave out a small edit. The probe now keeps the index's time when it copies it.
+- The api's whole-turn stack test waited out the approval timeout since approvals arrived in 0.15, because its agent was in Ask mode; it now runs in Yolo mode. Tests that need git on the machine skip in the api image, which has none.
+
+### Removed
+- Automatic note extraction after every few turns. Existing notes are still searched and shown to the agent as before.
+
 ## 0.18.0 (2026-12-04)
 
 ### Added

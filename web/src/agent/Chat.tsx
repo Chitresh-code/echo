@@ -9,7 +9,7 @@ import Terminal from '@mui/icons-material/Terminal'
 import { Alert, Box, Button, ButtonBase, CircularProgress, Link, Typography } from '@mui/material'
 import { useEffect, useRef, useState } from 'react'
 import { api, ApiError, errorText } from '../api/client'
-import { streamTurn, type PlanItem, type TurnEvent } from '../api/stream'
+import { streamTurn, type HeldBack, type PlanItem, type Remembered, type TurnEvent } from '../api/stream'
 import type { Agent, Usage } from '../api/types'
 import { compact, money } from '../format'
 import { MONO } from '../theme'
@@ -31,7 +31,18 @@ type UnavailablePart = { kind: 'unavailable'; server: string; reason: string; de
 type Part = { kind: 'text'; text: string } | ToolPart | DelegatePart | { kind: 'plan'; items: PlanItem[] } | ApprovalPart | UnavailablePart
 type Message =
   | { role: 'user'; text: string }
-  | { role: 'agent'; parts: Part[]; usage?: Usage; learned?: string[]; seconds?: number; error?: string; stopped?: boolean; truncated?: boolean }
+  | {
+      role: 'agent'
+      parts: Part[]
+      usage?: Usage
+      learned?: string[]
+      remembered?: Remembered[]
+      heldBack?: HeldBack[]
+      seconds?: number
+      error?: string
+      stopped?: boolean
+      truncated?: boolean
+    }
 type AgentMessage = Extract<Message, { role: 'agent' }>
 
 // The plan shows what todo_write wrote, and checking on background tasks says nothing to the user.
@@ -41,6 +52,22 @@ const updateTool = (tools: ToolPart[], id: string, change: Partial<ToolPart>) =>
 
 /** Adds one stream event to the agent's message: text joins the text before it, each tool gets a
  *  row, a subagent replaces the row of the call that started it, and the plan is kept in one place. */
+
+type LearnedItem = { key: string; label: string; path?: string }
+
+/** The Learned line: skills the turn changed or was asked to keep, AGENTS.md when it was asked to
+ * change it, and notes by title. Notes live with the server, not in the files, so they have no link. */
+export function learnedItems(m: Message): LearnedItem[] {
+  if (m.role !== 'agent') return []
+  const remembered = m.remembered ?? []
+  const skills = new Set([...(m.learned ?? []), ...remembered.filter((r) => r.kind === 'skill').map((r) => r.name)])
+  return [
+    ...[...skills].map((name) => ({ key: `skill:${name}`, label: name, path: `.agent/skills/${name}/SKILL.md` })),
+    ...(remembered.some((r) => r.kind === 'agents_md') ? [{ key: 'agents_md', label: 'AGENTS.md', path: 'AGENTS.md' }] : []),
+    ...remembered.filter((r) => r.kind === 'note').map((r) => ({ key: `note:${r.name}`, label: `note “${r.name}”` })),
+  ]
+}
+
 export function apply(message: AgentMessage, event: TurnEvent): AgentMessage {
   const parts = [...message.parts]
   const last = parts.at(-1)
@@ -89,7 +116,7 @@ export function apply(message: AgentMessage, event: TurnEvent): AgentMessage {
     case 'mcp_unavailable':
       return { ...message, parts: [...parts, { kind: 'unavailable', ...event.data, detail: event.data.detail ?? '' }] }
     case 'done':
-      return { ...message, usage: event.data.usage, learned: event.data.learned }
+      return { ...message, usage: event.data.usage, learned: event.data.learned, remembered: event.data.remembered, heldBack: event.data.held_back }
     case 'error':
       return { ...message, error: event.data.request_id ? `${event.data.message} (request ${event.data.request_id})` : event.data.message }
     case 'stopped':
@@ -489,17 +516,28 @@ export function Chat({ agentId, agent, onAgent, chatId: openedId, initial, onCha
                     <Plan key="plan" items={p.items} />
                   ),
                 )}
-                {m.learned && m.learned.length > 0 && (
+                {learnedItems(m).length > 0 && (
                   <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 0.75, px: 1.25, py: 0.75, borderRadius: '8px', bgcolor: 'var(--accentSoft)', fontSize: 12 }}>
                     <AutoStories sx={{ fontSize: 14, color: 'primary.main' }} />
                     <span>Learned:</span>
-                    {m.learned.map((name) => (
-                      <Link key={name} component="button" type="button" onClick={() => onOpen(`.agent/skills/${name}/SKILL.md`)} sx={{ fontFamily: MONO, fontSize: 12 }}>
-                        {name}
-                      </Link>
-                    ))}
+                    {learnedItems(m).map((item) =>
+                      item.path ? (
+                        <Link key={item.key} component="button" type="button" onClick={() => onOpen(item.path!)} sx={{ fontFamily: MONO, fontSize: 12 }}>
+                          {item.label}
+                        </Link>
+                      ) : (
+                        <span key={item.key}>{item.label}</span>
+                      ),
+                    )}
                   </Box>
                 )}
+                {m.heldBack?.map((h) => (
+                  <Typography key={h.path} role="note" color="text.secondary" sx={{ fontSize: 12 }}>
+                    {h.restored
+                      ? `Put back ${h.path}: the agent changed it without being asked. Its version is kept with this turn.`
+                      : `The agent changed ${h.path} without being asked, and Echo could not put it back. Check the file before the next turn.`}
+                  </Typography>
+                ))}
                 {i === messages.length - 1 && running && (
                   <Typography role="status" color="text.secondary" sx={{ fontSize: 12 }}>
                     {reconnecting

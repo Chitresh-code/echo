@@ -1,6 +1,8 @@
 import asyncio
 from types import SimpleNamespace as NS
 
+import pytest
+
 from apps.agents.services.knowledge_service import Probe
 from apps.chat.services import turn_service
 from tests.chat.test_turns import DONE, WS, agent_maker, shell_then_done, wait_for
@@ -147,3 +149,49 @@ async def test_the_real_harness_reports_subagent_calls_and_notes_shown(monkeypat
     sub = next(c for c in writer.calls if c["name"] == "subagent")
     assert [c["delegate"] for c in writer.calls if c["name"] == "shell"] == [sub["tool_use_id"]]
     assert record["notes"] == ["test-command.md"]
+
+
+MISSING, CREATED = Probe({}, None, T1, "missing"), Probe({}, "ab" * 20, T2, "file")
+
+
+async def test_an_agents_md_the_agent_created_unasked_is_put_back(monkeypatch, fake_runner):
+    fake_runner.lines = [DONE]
+    writer = Writer(monkeypatch)
+    starts = []
+
+    async def put_back(start):
+        starts.append(start)
+        return {"path": "AGENTS.md", "restored": True, "agent_link": None, "agent_text": "x"}
+
+    turn = begin(writer, "7" * 32, shell_then_done(), snapshot=probes(MISSING, CREATED), diff=differ({}), put_back=put_back)
+    record = await finished(writer, turn)
+    done = next(d for e, d in turn.events if e == "done")
+    assert done["held_back"] == [{"path": "AGENTS.md", "restored": True}] and starts == [MISSING]
+    assert record["held_back"]["agent_text"] == "x"
+
+
+@pytest.mark.parametrize("start, end, remembered, changed", [
+    (MISSING, CREATED, [], True),
+    (MISSING, MISSING, [], False),
+    (MISSING, CREATED, [{"kind": "agents_md", "name": "AGENTS.md"}], False),
+    # A regular file is mounted read-only, so any change was the user's own.
+    (Probe({}, "cd" * 20, T1, "file"), CREATED, [], False),
+    (Probe({}, "cd" * 20, T1, "link", "CLAUDE.md"), Probe({}, "ef" * 20, T2, "link", "CLAUDE.md"), [], True),
+    (MISSING, Probe(None, None, None), [], False),
+    (None, CREATED, [], False),
+])
+def test_only_an_unasked_change_the_mount_missed_counts(start, end, remembered, changed):
+    assert turn_service.agents_md_changed(start, end, remembered) is changed
+
+
+async def test_an_overlapped_turn_leaves_agents_md_alone(monkeypatch, fake_runner):
+    fake_runner.lines = [DONE]
+    writer = Writer(monkeypatch)
+
+    async def put_back(start):
+        raise AssertionError("must not run")
+
+    turn = begin(writer, "8" * 32, shell_then_done(), snapshot=probes(MISSING, CREATED), diff=differ({}), put_back=put_back, overlapped=True)
+    record = await finished(writer, turn)
+    assert "held_back" not in next(d for e, d in turn.events if e == "done")
+    assert record["held_back"] == {"path": "AGENTS.md", "skipped": "overlapped"}

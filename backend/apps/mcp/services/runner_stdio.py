@@ -39,7 +39,8 @@ async def transport(local: Local) -> AsyncIterator[tuple]:
     # Its own client: the SDK runs this on the MCP client's thread and loop, not the api's.
     async with runner_client(local.socket_path) as runner:
         base = f"/workspaces/{local.workspace_id}/mcp"
-        response = await runner.post(base, json={"command": local.command, "args": local.args, "env": local.env})
+        # A local server works for the agent's turn, so it sees the learned files read-only like the agent.
+        response = await runner.post(base, json={"command": local.command, "args": local.args, "env": local.env, "protect_learned": True})
         await raise_for_runner_error(response)
         messages = f"{base}/{response.json()['data']['id']}/messages"
 
