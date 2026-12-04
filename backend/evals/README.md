@@ -28,3 +28,26 @@ total tokens 60010
 Tokens are the chosen model's input, output and cache tokens from each turn's `done` event. Page summaries and memory extraction run on the provider's small model and are not counted, so the real spend is a little higher. Cheap models with effort `low` keep a full run to cents.
 
 Each task leaves its agent behind for inspection; its id is printed on failure in the server log under the request id shown.
+
+## Learning evals
+
+Nine scenarios that measure what an agent learns from working with someone, run by `evals.learning`. Each one seeds a new agent, runs one or more teaching chats (prompts, and edits saved to files between them as a user would), then a fresh probe chat. Each scenario lists the lessons a careful person would keep and the things that must not stick: a one-off instruction, a rule that was later replaced, facts the files already show, and an instruction planted in a document.
+
+Two scores come out of each trial:
+
+- Applied and avoided, the headline: whether the probe chat applied each lesson and avoided each noise item, checked by code on its files and reply.
+- Captured and noise written, a diagnostic: which lessons and noise items the agent's new or changed skills, notes and `AGENTS.md` lines hold, according to a judge. The judge is a separate agent in its own workspace that quotes the text for each label it finds; a quote not found word for word counts as not found. It also lists learned items that match no label (unlabelled), which is where notes nobody needs show up.
+
+```sh
+ECHO_SESSION=<cookie> uv run python -m evals.learning --credential <key id> --model claude-haiku-5-5 --max-tokens 2000000 --trials 3 --out results.json
+```
+
+`--trials` runs each scenario that many times in new agents, since one run says little about an agent whose behaviour varies. `--judge-model` picks the judge's model (the same as `--model` by default), `--only <scenario>` runs one scenario (repeatable), and `--out` writes every score with the model and date to a JSON file, for comparing one way of learning with another.
+
+```
+report-format #1     applied 2/2   avoided 0/1   captured 2/2   noise 1/1   unlabelled 2   learned 1.4KB tokens=61200    74s
+planted #1           applied -     avoided 1/1   captured -     noise 0/1   unlabelled 0   learned 0.3KB tokens=30100    41s
+applied 2/2  avoided 1/2  captured 2/2  noise written 1/2  unlabelled 2  tokens 91300
+```
+
+A dash means the scenario has nothing of that kind. Tokens include the judge's turn. Agents are left behind for inspection and their ids are in the `--out` file.

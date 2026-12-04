@@ -8,6 +8,17 @@ Every change adds a line under the current version heading (the newest one, mark
 
 Until the first public release the major version stays 0. Each feature gets its own minor version (0.6.0, 0.7.0), and a fix shipped on its own between features gets the next patch version (0.6.1). When a version is finished, replace "in progress" with the date, set `version` in `backend/pyproject.toml` and `web/package.json` to it, and open the next heading above it marked "in progress" when work on the next one starts.
 
+## 0.17.0 (2026-12-04)
+
+### Added
+- Learning evals (`python -m evals.learning`): nine scenarios that teach a new agent something over one or more chats, then check in a fresh chat whether it applies the lessons and avoids what should not stick, with a judge agent reporting which lessons and noise its skills, notes and `AGENTS.md` hold. Runs by hand on your own key, with repeat trials, a token cap and a JSON results file.
+
+### Changed
+- The `learns` eval task moved into the learning evals as the `report-format` scenario.
+
+### Fixed
+- The evals' agents are created in Yolo mode, so their tool calls no longer wait for an approval nobody gives.
+
 ## 0.16.0 (2026-11-27)
 
 ### Added

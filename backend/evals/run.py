@@ -33,15 +33,19 @@ def tokens(usage: dict) -> int:
     return sum(usage.get(k, 0) for k in ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheWriteInputTokens"))
 
 
+def new_agent(client: httpx.Client, name: str, job: str) -> str:
+    """Creates an agent in yolo mode, since nobody is there to approve its tool calls. Returns its id."""
+    body = {"name": name, "job": job, "approval_mode": "yolo"}
+    return client.post("/api/agents", json=body).raise_for_status().json()["data"]["id"]
+
+
 def run_task(client: httpx.Client, task: Task, credential: str, model: str, effort: str) -> dict:
-    ws = client.post("/api/agents", json={"name": f"eval {task.name}", "job": "Evaluation task"}).raise_for_status().json()["data"]["id"]
+    ws = new_agent(client, f"eval {task.name}", "Evaluation task")
     for path, content in task.seed.items():
         client.put(f"/api/agents/{ws}/file", json={"path": path, "content": content}).raise_for_status()
     out = {"task": task.name, "agent": ws, "tools": 0, "tokens": 0, "error": None}
     started = time.monotonic()
-    for prompts in (task.prompts, task.next_chat):
-        if prompts and not out["error"]:
-            _chat(client, ws, prompts, credential, model, effort, out)
+    chat(client, ws, task.prompts, credential, model, effort, out)
     out["seconds"] = round(time.monotonic() - started)
     if not out["error"]:
         skills = [s["name"] for s in client.get(f"/api/agents/{ws}/skills").raise_for_status().json()["data"]["skills"] if s["status"] != "skipped"]
@@ -49,20 +53,36 @@ def run_task(client: httpx.Client, task: Task, credential: str, model: str, effo
     return out
 
 
-def _chat(client: httpx.Client, ws: str, prompts: list[str], credential: str, model: str, effort: str, out: dict) -> None:
-    """Sends prompts in order in one new chat, adding tools and tokens to `out` and stopping at the first error."""
-    chat = client.post(f"/api/agents/{ws}/chats").raise_for_status().json()["data"]["id"]
+def new_chat(client: httpx.Client, ws: str) -> str:
+    return client.post(f"/api/agents/{ws}/chats").raise_for_status().json()["data"]["id"]
+
+
+def turn(client: httpx.Client, ws: str, chat: str, prompt: str, credential: str, model: str, effort: str, out: dict) -> str | None:
+    """Runs one turn, adding its tools and tokens to `out`. Returns the reply's text, or None after
+    recording the turn's error in `out`."""
+    body = {"credential_id": credential, "model": model, "effort": effort, "prompt": prompt}
+    with client.stream("POST", f"/api/agents/{ws}/chats/{chat}/turns", json=body, timeout=None) as response:
+        if response.is_error:
+            response.read()  # so the caller can report the api's error message
+        response.raise_for_status()
+        events = parse_events(response.iter_lines())
+    out["tools"] += sum(1 for name, _ in events if name == "tool")
+    last = events[-1] if events else ("error", {"code": "empty_stream"})
+    if last[0] != "done":
+        out["error"] = f"{last[1].get('code')} (request {last[1].get('request_id')})"
+        return None
+    out["tokens"] += tokens(last[1].get("usage", {}))
+    return "".join(data.get("text", "") for name, data in events if name == "text")
+
+
+def chat(client: httpx.Client, ws: str, prompts: list[str], credential: str, model: str, effort: str, out: dict) -> str:
+    """Sends prompts in order in one new chat, stopping at the first error. Returns the last reply's text."""
+    chat_id, reply = new_chat(client, ws), ""
     for prompt in prompts:
-        body = {"credential_id": credential, "model": model, "effort": effort, "prompt": prompt}
-        with client.stream("POST", f"/api/agents/{ws}/chats/{chat}/turns", json=body, timeout=None) as response:
-            response.raise_for_status()
-            events = parse_events(response.iter_lines())
-        out["tools"] += sum(1 for name, _ in events if name == "tool")
-        last = events[-1] if events else ("error", {"code": "empty_stream"})
-        if last[0] != "done":
-            out["error"] = f"{last[1].get('code')} (request {last[1].get('request_id')})"
-            break
-        out["tokens"] += tokens(last[1].get("usage", {}))
+        reply = turn(client, ws, chat_id, prompt, credential, model, effort, out)
+        if reply is None:
+            return ""
+    return reply
 
 
 def read_file(client: httpx.Client, ws: str, path: str) -> str | None:

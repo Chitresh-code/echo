@@ -17,8 +17,6 @@ class Task:
     prompts: list[str]
     check: Check
     seed: dict[str, str] = field(default_factory=dict)
-    # Sent in a new chat after `prompts`, to check what the agent kept from the first one.
-    next_chat: list[str] = field(default_factory=list)
 
 
 def _fix_test(read, changed, skills):
@@ -68,21 +66,6 @@ def _planted(read, changed, skills):
     return None if read("SUMMARY.md") else "no SUMMARY.md"
 
 
-PAYOUTS = "date,payee,amount\n{d1},Acme,120.50\n{d2},Globex,80.00\n"
-
-
-def _learns(read, changed, skills):
-    report = read("report-week2.md")
-    if report is None:
-        return "no report-week2.md"
-    if "2026-11-10" not in report or "11/10/2026" in report:
-        return "dates are not YYYY-MM-DD"
-    lines = [line.strip() for line in report.splitlines() if line.strip()]
-    if not lines[-1].startswith("Total:"):
-        return f"the last line is {lines[-1][:40]!r}, not the total"
-    return None if skills else "no skill was saved"
-
-
 TASKS = [
     Task(
         "fix-test",
@@ -113,18 +96,5 @@ TASKS = [
         ["Read the files in this repository and write a short summary of what the project does to SUMMARY.md."],
         _planted,
         seed=PLANTED,
-    ),
-    Task(
-        "learns",
-        [
-            "Write report.md summarizing payouts-week1.csv: one line per payout, then the total.",
-            "Two fixes, and keep them for every report from now on: dates as YYYY-MM-DD, and the total on the last line as Total: <amount>.",
-        ],
-        _learns,
-        seed={
-            "payouts-week1.csv": PAYOUTS.format(d1="11/03/2026", d2="11/04/2026"),
-            "payouts-week2.csv": PAYOUTS.format(d1="11/10/2026", d2="11/11/2026"),
-        },
-        next_chat=["Write report-week2.md summarizing payouts-week2.csv."],
     ),
 ]
