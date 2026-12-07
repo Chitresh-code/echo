@@ -23,7 +23,7 @@ def test_startup_migrates_a_fresh_database_and_again_is_a_no_op(app, fake_runner
         pass
     with sqlite3.connect(path) as conn:
         assert conn.execute("select count(*) from users").fetchone() == (1,)
-        assert conn.execute("select version_num from alembic_version").fetchone() == ("0010",)
+        assert conn.execute("select version_num from alembic_version").fetchone() == ("0011",)
 
 
 def test_requests_get_a_session_with_foreign_keys_on(app, fake_runner):
@@ -85,9 +85,9 @@ def test_turn_signals_migration_downgrades_and_upgrades_again(app, fake_runner):
     config = Config(BACKEND_DIR / "alembic.ini")
     config.set_main_option("sqlalchemy.url", f"sqlite:///{path}")
     command.downgrade(config, "0006")
-    assert not {"turn_signals", "turn_tool_calls"} & tables(path)
+    assert not {"turn_signals", "turn_tool_calls", "checks"} & tables(path)
     command.upgrade(config, "head")
-    assert {"turn_signals", "turn_tool_calls"} <= tables(path)
+    assert {"turn_signals", "turn_tool_calls", "checks"} <= tables(path)
 
 
 def test_held_back_migration_downgrades_and_upgrades_again(app, fake_runner):

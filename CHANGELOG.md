@@ -8,6 +8,15 @@ Every change adds a line under the current version heading (the newest one, mark
 
 Until the first public release the major version stays 0. Each feature gets its own minor version (0.6.0, 0.7.0), and a fix shipped on its own between features gets the next patch version (0.6.1). When a version is finished, replace "in progress" with the date, set `version` in `backend/pyproject.toml` and `web/package.json` to it, and open the next heading above it marked "in progress" when work on the next one starts.
 
+## 0.22.0 (2026-12-07)
+
+### Added
+- Checks: a task taken from a turn you corrected, kept so it can later be replayed and graded the same way every time. A check holds the turn's prompt, what a correct result looks like, an optional setup command, and 1 to 5 graders: a command that must exit 0, a file that must exist, be missing, contain or not contain a text, or be unchanged, a tool the agent must not call (optionally only with a given text in its input), and a rubric for a judge model, for what code cannot check. Checks are kept by Echo, out of the agent's reach.
+- The workspace as it was at the start of the turn is kept as the check's starting state: its git tree is pinned under `refs/echo/checks/<id>` in the workspace's repository, so git does not collect it. `GET /api/agents/{id}/checks/{check_id}` says whether it is still there (`snapshot`).
+- The reviewer may draft up to two checks from a review that found a correction or your edit of the agent's file. A draft must quote your words and name the corrected turn; one that does not, or whose graders are malformed, is dropped and listed on the review with why, without costing the review's proposals. Drafts change nothing until you save them; rejecting one needs a reason, which later reviews read. A draft from a chat that read outside content is marked `tainted`.
+- `/api/agents/{id}/checks` lists, makes (from any turn of the workspace's chats), saves, rejects, edits and deletes checks. A workspace keeps at most 100 saved checks and 20 waiting drafts. Checks are API only for now and are not run yet.
+- Run migration `0011`.
+
 ## 0.21.0 (2026-12-07)
 
 ### Added

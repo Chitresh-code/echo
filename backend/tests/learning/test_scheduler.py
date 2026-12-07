@@ -11,7 +11,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from apps.agents.services import knowledge_service
 from apps.chat.repositories import signals
 from apps.learning.repositories import learning
-from apps.learning.services import proposals, scheduler
+from apps.learning.repositories import checks as check_rows
+from apps.learning.services import checks, proposals, scheduler
 from apps.usage.repositories.usage import usage
 from core.config import get_settings
 from tests.helpers.scripted_model import ScriptedModel
@@ -39,13 +40,13 @@ def run(db, monkeypatch, tmp_path):
     monkeypatch.setattr(scheduler, "build_model", lambda *a: model)
     monkeypatch.setattr(proposals, "read_learned", _read_learned(settings))
 
-    async def go(answer, tainted=False, auto=False, attempts=0):
-        model.replies = [[("tool", "ReviewerOutput", {"proposals": answer})]]
+    async def go(answer, tainted=False, auto=False, attempts=0, checks=()):
+        model.replies = [[("tool", "ReviewerOutput", {"proposals": answer, "checks": list(checks)})]]
         await add_turn(db, "1" * 32, prompt="add the deps")
         await add_turn(db, "2" * 32, prompt="No, always use pnpm here.")
         await db.execute(sa.text("update turns set credential_id='k', model='m'"))
         await db.execute(sa.text("update agents set auto_accept_notes=:a where id=:id"), {"a": auto, "id": A})
-        await signals.add(db, sig("1" * 32))
+        await signals.add(db, sig("1" * 32, tree_start="a" * 40))
         await signals.add(db, sig("2" * 32, tainted=tainted))
         review = await learning.review_now(db, A, CHAT, T0)
         await learning.update_review(db, review["id"], attempts=attempts)
@@ -125,3 +126,35 @@ async def test_the_daily_limit_makes_a_review_wait(run, db, monkeypatch):
     review, model = await run([NOTE])
     assert review["status"] == "due" and "reviews for the day" in review["error"] and model.calls == 0
     assert review["due_at"] > datetime.now(UTC).replace(tzinfo=None) + timedelta(minutes=30)
+
+
+CHECK = {"turn": 1, "title": "Installs with pnpm", "expected": "Adds the deps with pnpm", "quote": "always use pnpm",
+         "graders": [{"kind": "file", "path": "package-lock.json", "rule": "missing"}]}
+
+
+async def test_a_correction_drafts_a_check_and_a_failed_pin_keeps_the_proposals(run, db, monkeypatch):
+    pinned = []
+
+    async def pin(settings, agent_id, check_id, tree):
+        if pinned:
+            raise checks._snapshot_missing()
+        pinned.append(tree)
+        return "f" * 40
+
+    monkeypatch.setattr(checks, "pin", pin)
+    bad = {**CHECK, "graders": [{"kind": "command"}]}
+    review, _ = await run([NOTE], tainted=True, checks=[CHECK, {**CHECK, "title": "Again"}, bad])
+    assert review["status"] == "done" and pinned == ["a" * 40]
+    assert [(d["target"], d["why"][:24]) for d in review["dropped"]] == [
+        ("check: Installs with pnpm", "more than 2 checks"),
+        ("check: Again", "The workspace as it was "),
+    ]
+    [draft] = await check_rows.list_for(db, A, "draft", 10)
+    assert draft["prompt"] == "add the deps" and draft["tainted"] and draft["review_id"] == review["id"]
+    assert len(await learning.proposals_for(db, A, "open", 10)) == 1
+
+
+async def test_a_malformed_check_drops_only_itself(run, db, monkeypatch):
+    review, _ = await run([NOTE], checks=[{**CHECK, "graders": [{"kind": "file", "path": "../x", "rule": "exists"}]}])
+    assert review["status"] == "done" and review["dropped"][0]["why"].startswith("a grader is not valid")
+    assert len(await learning.proposals_for(db, A, "open", 10)) == 1

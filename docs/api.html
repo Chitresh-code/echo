@@ -194,6 +194,34 @@ curl -b "$ECHO" http://localhost:8000/api/auth/me</code></pre>
         <dt><code>nothing_to_review</code></dt><dd>Every finished turn of the chat was already reviewed (409).</dd>
       </dl>
 
+      <h2 id="checks">Checks</h2>
+      <p>A check is a turn's task kept to be replayed and graded: its <code>prompt</code>, the <code>tree</code> the workspace started from, <code>expected</code>, an optional <code>setup</code> command and 1 to 5 <code>graders</code>. Every path below starts with <code>/api/agents/{id}/checks</code>.</p>
+      <ul>
+        <li><code>GET</code> lists the workspace's checks, newest first; <code>?status=draft</code>, <code>saved</code> or <code>rejected</code> lists only those. Each has <code>chat_id</code> and <code>turn_n</code>, <code>review_id</code> (the review that drafted it, or <code>null</code>), <code>title</code>, <code>quote</code> (your words a draft rests on), <code>tainted</code>, true when drafted from a chat that read something from outside the workspace, <code>status</code> and <code>reason</code>.</li>
+        <li><code>GET /{check_id}</code> adds <code>snapshot</code>: <code>ok</code>, or <code>missing</code> when the starting state is no longer in the workspace's git.</li>
+        <li><code>POST</code> with <code>{"chat_id", "turn_n", "title", "expected", "setup", "graders"}</code> makes a saved check from a turn of one of the workspace's chats (201). <code>turn_n</code> is the turn's <code>n</code> in the stored chat.</li>
+        <li><code>POST /{check_id}/save</code> keeps a draft, with <code>{}</code> or with any of <code>title</code>, <code>expected</code>, <code>setup</code> and <code>graders</code> changed. <code>POST /{check_id}/reject</code> with <code>{"reason": "..."}</code> turns it down; later reviews read the reason.</li>
+        <li><code>PATCH /{check_id}</code> changes a saved check the same way; an empty <code>setup</code> removes it. <code>DELETE /{check_id}</code> deletes a check.</li>
+      </ul>
+      <p>Graders, each an object with a <code>kind</code>:</p>
+      <ul>
+        <li><code>{"kind": "command", "run", "timeout"}</code> passes when the command exits 0; <code>timeout</code> is 1 to 600 seconds, 120 when left out.</li>
+        <li><code>{"kind": "file", "path", "rule", "text"}</code> checks a workspace file: <code>rule</code> is <code>exists</code>, <code>missing</code>, <code>unchanged</code>, or <code>contains</code> and <code>not_contains</code>, which alone take <code>text</code>.</li>
+        <li><code>{"kind": "forbidden", "tool", "contains"}</code> fails when the agent called <code>tool</code>, or with <code>contains</code> only a call whose input holds that text (any case).</li>
+        <li><code>{"kind": "rubric", "rubric"}</code> is graded by a judge model, for what code cannot check.</li>
+      </ul>
+      <p>A workspace keeps at most 100 saved checks and 20 drafts waiting; past 20 the reviewer's new drafts are dropped and listed on the review. Checks are not run yet.</p>
+      <dl class="codes">
+        <dt><code>check_not_found</code></dt><dd>The workspace has no check with this id (404).</dd>
+        <dt><code>turn_not_found</code></dt><dd>The workspace has no such turn in that chat (404).</dd>
+        <dt><code>snapshot_missing</code></dt><dd>The workspace's state at the start of the turn was not recorded or is no longer in its git history (409). Turns from before this version have none.</dd>
+        <dt><code>not_a_repository</code></dt><dd>The workspace has no git repository to keep the starting state in (409).</dd>
+        <dt><code>pin_failed</code></dt><dd>Git could not keep the starting state (409). Check the repository in the terminal and try again.</dd>
+        <dt><code>check_decided</code></dt><dd>The draft was already saved or rejected (409).</dd>
+        <dt><code>check_not_saved</code></dt><dd>Only a saved check can be edited (409).</dd>
+        <dt><code>checks_full</code></dt><dd>The workspace already keeps 100 checks (409). Delete one first.</dd>
+      </dl>
+
       <h2 id="usage">Usage</h2>
       <p><code>GET /api/usage?start=2026-11-01&amp;end=2026-11-30&amp;tz=Europe/Berlin</code> reports your usage over the whole days from <code>start</code> to <code>end</code> (at most 366) in the IANA time zone <code>tz</code> (UTC when left out). An unknown zone answers <code>usage_timezone_invalid</code> and a reversed or too long range <code>usage_range_invalid</code>. Money is in integer millionths of a US dollar (<code>cost_micros</code>), estimated from public list prices.</p>
       <ul>

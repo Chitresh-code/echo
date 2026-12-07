@@ -2,6 +2,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from apps.learning.models.checks import DraftCheck
 from core.db import UtcDateTime
 
 Op = Literal["add", "update", "merge", "retire"]
@@ -35,6 +36,7 @@ class ProposedChange(BaseModel):
 
 class ReviewerOutput(BaseModel):
     proposals: list[ProposedChange] = Field(default_factory=list, description="At most 3. Empty, the default, when nothing is worth keeping.")
+    checks: list[DraftCheck] = Field(default_factory=list, description="At most 2, only for a turn the user corrected. Usually empty.")
 
 
 class Proposal(BaseModel):

@@ -16,7 +16,7 @@ from apps.agents.repositories.agents import agents
 from apps.credentials.services import credential_service
 from apps.credentials.services.providers import build_model
 from apps.learning.repositories import learning
-from apps.learning.services import proposals, reviewer
+from apps.learning.services import checks, proposals, reviewer
 from apps.learning.services.triggers import find_triggers
 from apps.usage.repositories import usage
 from apps.usage.services.meter import Meter
@@ -168,8 +168,21 @@ async def _run(settings: Settings, sessions, review: dict) -> None:
             **row, "id": learning.new_id(), "review_id": review["id"], "agent_id": agent_id, "chat_id": chat_id,
             "tainted": tainted, "status": "open", "created_at": datetime.now(UTC),
         })
+    drafts = []
+    for i, draft in enumerate(output.checks):
+        if i >= reviewer.MAX_CHECKS:
+            dropped.append({"target": f"check: {draft.title[:80]}", "why": f"more than {reviewer.MAX_CHECKS} checks"})
+            continue
+        try:
+            drafts.append(checks.check_draft(draft, turns, review["from_n"], kinds))
+        except ValueError as error:
+            dropped.append({"target": f"check: {draft.title[:80]}", "why": str(error)})
     async with sessions() as db:
         await learning.add_proposals(db, rows)
+        await db.commit()
+    # Pinning calls the runner, so it runs after the proposals are stored and cannot cost them.
+    dropped += await checks.add_drafts(settings, sessions, review, drafts, tainted, datetime.now(UTC))
+    async with sessions() as db:
         await _meter(db, meter, agent, review, credential_id, now)
         await learning.update_review(
             db, review["id"], status="done", triggers=found, tainted=tainted, model=model_id, dropped=dropped,
