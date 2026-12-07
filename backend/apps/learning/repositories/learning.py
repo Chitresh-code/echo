@@ -50,6 +50,8 @@ proposals = sa.Table(
     sa.Column("quote", sa.Text),
     sa.Column("checked_against", sa.JSON),
     sa.Column("scope", sa.String),
+    sa.Column("load", sa.String),
+    sa.Column("over_budget", sa.JSON),
     sa.Column("tainted", sa.Boolean),
     sa.Column("status", sa.String),
     sa.Column("reason", sa.Text),
@@ -72,6 +74,8 @@ ledger = sa.Table(
     sa.Column("model", sa.String),
     sa.Column("accepted_by", sa.String),
     sa.Column("before", sa.JSON),
+    sa.Column("scope", sa.String),
+    sa.Column("load", sa.String),
     sa.Column("at", sa.DateTime(timezone=True)),
 )
 write_policy = sa.Table(

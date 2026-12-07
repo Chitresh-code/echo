@@ -80,6 +80,6 @@ async def test_a_note_merge_writes_the_target_and_removes_the_sources():
     knowledge_service.write_note(settings, ws, "a", "A")
     knowledge_service.write_note(settings, ws, "b", "B")
     row = check(change(op="merge", target="a", sources=["b"], content="A and B"), PROMPTS, {"follow_up"}, learned(notes={"a": "A", "b": "B"}))
-    before, commit, _ = await apply(settings, ws, row, row["content"], "l1")
+    before, commit, _ = await apply(settings, ws, "", row, row["content"], "l1")
     assert before == {"a": "A", "b": "B"} and commit is None
     assert knowledge_service.read_note(settings, ws, "a") == "A and B" and knowledge_service.read_note(settings, ws, "b") is None

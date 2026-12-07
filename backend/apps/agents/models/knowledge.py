@@ -27,3 +27,5 @@ class Note(BaseModel):
     name: str
     text: str
     updated_at: UtcDateTime
+    # always: offered whenever its words match; after_failure: only in a turn after a failed or stopped one.
+    load: Literal["always", "after_failure"] = "always"

@@ -278,10 +278,12 @@ def start_turn(
     meter: Meter | None = None,
     credential_id: str | None = None,
     put_back: PutBack | None = None,
+    retry: str | None = None,
 ) -> LiveTurn:
     """Starts a turn that runs until it ends, is stopped or the api shuts down. Its rows are only
     queued, never awaited, so the stream starts at once. `previous` is the workspace's last turn
-    record and `overlapped` whether another of its turns was running when that was read."""
+    record and `overlapped` whether another of its turns was running when that was read. `retry` is
+    why the chat's previous turn makes this one a retry, recorded in the turn's signals."""
     # The router already refused these; nothing here awaits, so no other request gets between the check and the claim.
     if is_busy(f"{agent_id}/{chat_id}"):
         raise TurnRefused("chat_busy", "This chat already has a turn in progress.")
@@ -303,6 +305,7 @@ def start_turn(
     turn.gate = Approvals(agent_id, user_id, approval_mode, lambda sse: loop.call_soon_threadsafe(queue.put_nowait, sse))
     # Subagents can report from the harness's background thread.
     turn.signals = TurnSignals(Delegation(lambda sse: loop.call_soon_threadsafe(queue.put_nowait, sse)))
+    turn.signals.retry = retry
     turn.signals.prompt = prompt
     turn.gate.tainted = lambda: bool(turn.signals.taint_sources)
     save_mcp = lambda changes: writer.put(mcp_service.save_changes(get_settings(), user_id, changes))  # noqa: E731

@@ -134,8 +134,8 @@ async def _run(settings: Settings, sessions, review: dict) -> None:
             await db.commit()
             return
         policy = [p["reason"] for p in await learning.policy_for(db, agent_id, reviewer.POLICY_MAX)]
-    learned = await proposals.read_learned(settings, agent_id)
-    text = reviewer.prompt(turns, review["from_n"], found, reviewer.learned(learned.agents_md, learned.notes, learned.skills), policy)
+    learned = await proposals.read_learned(settings, agent_id, agent["owner_id"])
+    text = reviewer.prompt(turns, review["from_n"], found, reviewer.learned(learned), policy)
     meter = Meter(credential.provider)
     try:
         output = await reviewer.run(model, meter, text)
@@ -160,13 +160,13 @@ async def _run(settings: Settings, sessions, review: dict) -> None:
             dropped.append({"target": change.target[:200], "why": f"more than {reviewer.MAX_PROPOSALS} proposals"})
             continue
         try:
-            row = proposals.check(change, prompts, kinds, learned)
+            row = proposals.check(change, prompts, kinds, learned, tainted)
         except ValueError as error:
             dropped.append({"target": change.target[:200], "why": str(error)})
             continue
         rows.append({
             **row, "id": learning.new_id(), "review_id": review["id"], "agent_id": agent_id, "chat_id": chat_id,
-            "scope": "workspace", "tainted": tainted, "status": "open", "created_at": datetime.now(UTC),
+            "tainted": tainted, "status": "open", "created_at": datetime.now(UTC),
         })
     async with sessions() as db:
         await learning.add_proposals(db, rows)
@@ -177,7 +177,7 @@ async def _run(settings: Settings, sessions, review: dict) -> None:
         )
         await db.commit()
     if agent["auto_accept_notes"] and not tainted:
-        await _auto_accept(settings, sessions, agent_id, rows)
+        await _auto_accept(settings, sessions, agent_id, agent["owner_id"], rows)
 
 
 def _reviewer_for(agent, covered: list[dict]) -> tuple[str, str, str]:
@@ -202,13 +202,14 @@ async def _meter(db, meter: Meter, agent, review: dict, credential_id: str, at: 
         await usage.add_rows(db, [{**r, "kind": "review"} for r in rows])
 
 
-async def _auto_accept(settings: Settings, sessions, agent_id: str, rows: list[dict]) -> None:
+async def _auto_accept(settings: Settings, sessions, agent_id: str, user_id: str, rows: list[dict]) -> None:
     for row in rows:
-        if row["kind"] != "note" or row["op"] not in AUTO_OPS:
+        # Widening to every workspace and going over a budget are the user's call, never automatic.
+        if row["kind"] != "note" or row["op"] not in AUTO_OPS or row["scope"] != "workspace" or row["over_budget"]:
             continue
         try:
             async with sessions() as db:
-                await proposals.accept(settings, db, agent_id, row["id"], None, "auto", datetime.now(UTC))
+                await proposals.accept(settings, db, agent_id, user_id, row["id"], None, "auto", datetime.now(UTC))
         except Exception as error:
             # It stays open for the user to decide.
             logger.warning("Auto-accepting proposal %s failed: %s", row["id"], error)

@@ -157,6 +157,7 @@ async def send_turn(agent_id: OwnedAgent, chat_id: str, body: TurnRequest, user:
     # stored may not have written its record yet, so the new turn is then marked overlapped.
     busy = turn_service.agent_busy(agent_id)
     previous = await signal_rows.previous(session, agent_id)
+    retry = await signal_rows.retry_reason(session, agent_id, chat_id)
     side_tasks = []
     # A workspace started from a message alone: named from the message at once, so the list shows
     # something during the turn, then by the side model's title when it comes back.
@@ -173,7 +174,7 @@ async def send_turn(agent_id: OwnedAgent, chat_id: str, body: TurnRequest, user:
             chat_id,
             lambda delegation, gate, mcp, signals: agent_factory.build_agent(
                 settings, agent_id, chat_id, model, f"{credential.provider}/{body.model}", side_model, agent.name, agent.job, needs_fixing,
-                delegation=delegation, approvals=gate, mcp=mcp, user_id=user.id, signals=signals,
+                delegation=delegation, approvals=gate, mcp=mcp, user_id=user.id, signals=signals, retry=retry,
             ),
             body.prompt,
             settings.turn_timeout,
@@ -192,6 +193,7 @@ async def send_turn(agent_id: OwnedAgent, chat_id: str, body: TurnRequest, user:
             mcp=connect.TurnMcp(servers, user.id, agent_id) if servers else None,
             meter=meter,
             credential_id=credential.id,
+            retry=retry,
         )
     except turn_service.TurnRefused as refused:
         # Another request claimed the chat or the last slot while this one awaited the database.

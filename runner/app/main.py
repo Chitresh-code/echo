@@ -18,7 +18,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from app import jail, mcp_stdio, net, preview, processes, terminals, usage
+from app import jail, mcp_stdio, net, preview, processes, terminals, usage, user_skills
 
 logger = logging.getLogger("runner")
 
@@ -30,6 +30,8 @@ class ProcessRequest(BaseModel):
     env: dict[str, str] | None = None
     # The agent's own commands: the workspace's learned files are read-only in the jail.
     protect_learned: bool = False
+    # With protect_learned, the workspace owner's own skills are mounted read-only too.
+    user_id: str | None = None
 
 
 class McpStartRequest(BaseModel):
@@ -38,6 +40,12 @@ class McpStartRequest(BaseModel):
     env: dict[str, str] = {}
     # The agent's own commands: the workspace's learned files are read-only in the jail.
     protect_learned: bool = False
+    # With protect_learned, the workspace owner's own skills are mounted read-only too.
+    user_id: str | None = None
+
+
+class UserSkillRequest(BaseModel):
+    files: dict[str, str]
 
 
 class TerminalRequest(BaseModel):
@@ -57,6 +65,8 @@ class ExecRequest(BaseModel):
     env: dict[str, str] | None = None
     # The agent's own commands: the workspace's learned files are read-only in the jail.
     protect_learned: bool = False
+    # With protect_learned, the workspace owner's own skills are mounted read-only too.
+    user_id: str | None = None
 
 
 def _error(status: int, code: str, message: str) -> JSONResponse:
@@ -95,11 +105,11 @@ def create_app(settings: jail.Settings) -> FastAPI:
         logger.error("Unhandled exception", exc_info=exc)
         return _error(500, "runner_error", "The runner failed.")
 
-    async def prepare(workspace_id: str, command: str, timeout: int, cwd=None, env=None, fsize_mb: int = 1024, tty: str | None = None, protect_learned: bool = False) -> tuple[list[str], Path]:
+    async def prepare(workspace_id: str, command: str, timeout: int, cwd=None, env=None, fsize_mb: int = 1024, tty: str | None = None, protect_learned: bool = False, user_id: str | None = None) -> tuple[list[str], Path]:
         await net.ensure(settings, workspace_id)
         script = jail.write_script(settings, command)
         try:
-            return jail.build_argv(settings, workspace_id, script, timeout, cwd, env, fsize_mb=fsize_mb, tty=tty, protect_learned=protect_learned), script
+            return jail.build_argv(settings, workspace_id, script, timeout, cwd, env, fsize_mb=fsize_mb, tty=tty, protect_learned=protect_learned, user_id=user_id), script
         except BaseException:
             script.unlink()
             raise
@@ -174,6 +184,21 @@ def create_app(settings: jail.Settings) -> FastAPI:
             return _error(500, "workspace_delete_failed", "The workspace could not be fully removed.")
         return {"success": True, "data": {"deleted": True}}
 
+    @app.get("/users/{user_id}/skills")
+    def list_user_skills(user_id: str):
+        return {"success": True, "data": user_skills.list_skills(settings, user_id)}
+
+    @app.put("/users/{user_id}/skills/{name}")
+    def put_user_skill(user_id: str, name: str, body: UserSkillRequest):
+        user_skills.put_skill(settings, user_id, name, body.files)
+        return {"success": True, "data": {"name": name}}
+
+    @app.delete("/users/{user_id}/skills/{name}")
+    def delete_user_skill(user_id: str, name: str):
+        if not user_skills.delete_skill(settings, user_id, name):
+            return _error(404, "skill_not_found", "There is no skill with this name.")
+        return {"success": True, "data": {"name": name}}
+
     @app.post("/workspaces/{workspace_id}/exec")
     async def exec_command(workspace_id: str, body: ExecRequest):
         if not jail.workspace_dir(settings, workspace_id).is_dir():
@@ -183,7 +208,7 @@ def create_app(settings: jail.Settings) -> FastAPI:
         # Over the limit the jail can still read and delete, so the agent can clean up, but not write.
         full = used > limit
         # Built before the response starts, so a bad request is a 400, not a broken stream.
-        argv, script = await prepare(workspace_id, body.command, timeout, body.cwd, body.env, fsize_mb=0 if full else 1024, protect_learned=body.protect_learned)
+        argv, script = await prepare(workspace_id, body.command, timeout, body.cwd, body.env, fsize_mb=0 if full else 1024, protect_learned=body.protect_learned, user_id=body.user_id)
 
         async def lines() -> AsyncIterator[bytes]:
             # When the client disconnects, Starlette cancels this generator, and closing jail.run
@@ -218,7 +243,7 @@ def create_app(settings: jail.Settings) -> FastAPI:
         full = used > limit
 
         async def argv_for(timeout: int):
-            return await prepare(workspace_id, body.command, timeout, body.cwd, body.env, fsize_mb=0 if full else 1024, protect_learned=body.protect_learned)
+            return await prepare(workspace_id, body.command, timeout, body.cwd, body.env, fsize_mb=0 if full else 1024, protect_learned=body.protect_learned, user_id=body.user_id)
 
         note = usage.over_limit_message(used, limit) if full else ""
         process = await registry.start(workspace_id, body.name, body.command, argv_for, body.cwd, note)
@@ -257,7 +282,7 @@ def create_app(settings: jail.Settings) -> FastAPI:
         async def argv_for(program: list[str], timeout: int):
             await net.ensure(settings, workspace_id)
             # The server's env is checked like exec's; the jail sets the protected names after it.
-            return jail.build_argv(settings, workspace_id, None, timeout, None, body.env, fsize_mb=0 if full else 1024, program=program, protect_learned=body.protect_learned)
+            return jail.build_argv(settings, workspace_id, None, timeout, None, body.env, fsize_mb=0 if full else 1024, program=program, protect_learned=body.protect_learned, user_id=body.user_id)
 
         session = await servers.start(workspace_id, body.command, body.args, body.env, argv_for)
         return {"success": True, "data": {"id": session.id}}

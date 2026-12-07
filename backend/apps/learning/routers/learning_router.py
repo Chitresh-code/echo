@@ -3,10 +3,10 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query
 
-from apps.agents.routers.agent_router import Db, OwnedAgent
+from apps.agents.routers.agent_router import CurrentUser, Db, OwnedAgent
 from apps.chat.repositories import chats
 from apps.credentials.models.credential import Deleted
-from apps.learning.models.learning import AcceptBody, Ledger, LedgerEntry, Policy, Proposal, ProposalDetail, Proposals, RejectBody, Review, Reviews
+from apps.learning.models.learning import AcceptBody, Budget, MoveBody, Ledger, LedgerEntry, Policy, Proposal, ProposalDetail, Proposals, RejectBody, Review, Reviews
 from apps.learning.repositories import learning
 from apps.learning.services import proposals, scheduler
 from core.auth import current_user
@@ -27,19 +27,32 @@ async def list_proposals(agent_id: OwnedAgent, session: Db, status: Annotated[Li
 
 
 @router.get("/proposals/{proposal_id}", summary="One proposal, with what its target holds now")
-async def get_proposal(agent_id: OwnedAgent, proposal_id: str, session: Db) -> ProposalDetail:
+async def get_proposal(agent_id: OwnedAgent, proposal_id: str, session: Db, user: CurrentUser) -> ProposalDetail:
     found = await learning.proposal(session, agent_id, proposal_id)
     if found is None:
         raise _proposal_not_found()
-    now = await proposals.read_learned(get_settings(), agent_id)
-    text = now.get(found["kind"], found["target"])
+    now = await proposals.read_learned(get_settings(), agent_id, user.id)
+    text = now.get(found["kind"], found["target"], found["scope"])
     current = None if text is None else {"files": {"SKILL.md": text}} if found["kind"] == "skill" else {"text": text}
     return ProposalDetail(**found, current=current, stale=found["status"] == "open" and proposals.stale(found, now))
 
 
-@router.post("/proposals/{proposal_id}/accept", summary="Keep a proposal, as it is or with edited content")
-async def accept_proposal(agent_id: OwnedAgent, proposal_id: str, body: AcceptBody, session: Db) -> LedgerEntry:
-    return LedgerEntry(**await proposals.accept(get_settings(), session, agent_id, proposal_id, body.content, "user", datetime.now(UTC)))
+# The user id passed on is always the signed-in user, who owns the workspace (OwnedAgent checked it),
+# so user scope items are only ever the workspace owner's own.
+@router.post("/proposals/{proposal_id}/accept", summary="Keep a proposal, as it is or with edited content, scope or load")
+async def accept_proposal(agent_id: OwnedAgent, proposal_id: str, body: AcceptBody, session: Db, user: CurrentUser) -> LedgerEntry:
+    return LedgerEntry(**await proposals.accept(get_settings(), session, agent_id, user.id, proposal_id, body.content, "user", datetime.now(UTC), body.scope, body.load))
+
+
+@router.post("/learning/move", summary="Move a note or skill between this workspace and your own scope, or change how a note loads")
+async def move_learned(agent_id: OwnedAgent, body: MoveBody, session: Db, user: CurrentUser) -> LedgerEntry:
+    return LedgerEntry(**await proposals.move(get_settings(), session, agent_id, user.id, body, datetime.now(UTC)))
+
+
+@router.get("/learning/budget", summary="How full each budget of this workspace and of your own scope is")
+async def get_budget(agent_id: OwnedAgent, user: CurrentUser) -> Budget:
+    now = await proposals.read_learned(get_settings(), agent_id, user.id)
+    return Budget(**proposals.budget(now))
 
 
 @router.post("/proposals/{proposal_id}/reject", summary="Turn a proposal down, saying why for later reviews")

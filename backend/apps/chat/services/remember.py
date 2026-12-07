@@ -15,10 +15,12 @@ from strands import ToolContext, tool
 from strands.vended_memory_stores.file_memory_store import FileMemoryStore
 from strands.vended_plugins.skills import Skill as HarnessSkill
 
-from apps.agents.services import agent_service
+from apps.agents.services import agent_service, knowledge_service
 from apps.agents.services.knowledge_service import MAX_DESCRIPTION, SKILLS_DIR
 from apps.agents.services.paths import safe_relpath
 from apps.chat.services.signals import TurnSignals
+from apps.learning.services import budgets
+from apps.learning.services.budgets import AGENTS_MD_MAX
 from core.config import Settings
 from core.errors import AppError
 from sandbox.runner_sandbox import RunnerSandbox
@@ -28,8 +30,6 @@ REQUEST_MIN, REQUEST_MAX = 8, 500
 NOTE_MAX = 4_000
 SKILL_FILES_MAX = 10
 SKILL_FILE_MAX = 64 * 1024
-# The harness injects the first 16,000 characters of AGENTS.md; more would never be seen.
-AGENTS_MD_MAX = 16_000
 SKILL_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 AGENTS_MD = "AGENTS.md"
 # Exit codes of the commit command below.
@@ -133,6 +133,10 @@ def remember_tool(settings: Settings, workspace_id: str, store: FileMemoryStore,
         if note.strip():
             if len(note) > NOTE_MAX:
                 raise ValueError(f"A note is at most {NOTE_MAX} characters.")
+            notes = {n.name: n.text for n in knowledge_service.list_notes(settings, workspace_id)}
+            # Counted as a new note: one with the same title only grows, which the characters still catch.
+            if found := budgets.over("note", "workspace", notes, [], ("\0new", note.strip())):
+                raise ValueError(budgets.message(found, "Saving this", "then ask again") + " Tell the user, who can retire notes on the workspace's page.")
             key = await store.add(note.strip())
             signals.remembered_item("note", note.strip().split("\n", 1)[0].lstrip("# ")[:200])
             return f"Saved the note as {key}."
@@ -142,6 +146,9 @@ def remember_tool(settings: Settings, workspace_id: str, store: FileMemoryStore,
             files, kind, name, message = {AGENTS_MD: agents_md}, "agents_md", AGENTS_MD, "Remember AGENTS.md (asked in chat)"
         else:
             files = check_skill(skill_name, skill_files or {})
+            skills, _ = await knowledge_service.read_skills(settings, workspace_id)
+            if found := budgets.over("skill", "workspace", skills, [], (skill_name, "")):
+                raise ValueError(budgets.message(found, "Saving this", "then ask again") + " Tell the user, who can retire skills on the workspace's page.")
             kind, name, message = "skill", skill_name, f"Remember skill {skill_name} (asked in chat)"
         saved: list[str] = []
         for path, content in files.items():

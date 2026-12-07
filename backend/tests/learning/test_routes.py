@@ -17,7 +17,7 @@ def notes(monkeypatch):
     """The workspace's notes, read by accept and the detail route instead of the sandbox."""
     found: dict[str, str] = {}
 
-    async def read(settings, agent_id):
+    async def read(settings, agent_id, user_id=""):
         return proposals.Learned(None, dict(found), {})
 
     monkeypatch.setattr(proposals, "read_learned", read)

@@ -100,12 +100,18 @@ def test_two_threads_at_once_lose_nothing():
 
 def test_memory_searches_record_note_files_without_changing_results():
     class Store:
+        def __init__(self, name):
+            self.name = name
+
         async def search(self, query, options=None):
             return [NS(metadata={"path": "notes/b.md", "score": 1}), NS(metadata={"path": "a.md"}), NS(metadata=None)]
 
-    store = Store()
+    store, user, after = Store("memory"), Store("user-memory"), Store("memory-after-failure")
     hook, _ = setup()
-    watch_memory(NS(memory_manager=NS(_stores=[store])), hook)
+    watch_memory(NS(memory_manager=NS(_stores=[store, user, after])), hook)
     first = asyncio.run(store.search("q"))
     asyncio.run(store.search("q"))
-    assert len(first) == 3 and hook.counts()["notes"] == ["b.md", "a.md"]
+    asyncio.run(user.search("q"))
+    asyncio.run(after.search("q"))
+    # The workspace's own notes keep their bare names; the others say where they came from.
+    assert len(first) == 3 and hook.counts()["notes"] == ["b.md", "a.md", "user/b.md", "user/a.md", "after-failure/b.md", "after-failure/a.md"]

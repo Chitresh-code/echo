@@ -77,6 +77,8 @@ class TurnSignals(HookProvider):
         self.notes: list[str] = []
         self.taint_sources: list[str] = []
         self.truncated = False
+        # Why this turn counts as a retry ("failed", "stopped"), else None; set by the turn service.
+        self.retry: str | None = None
         self._stored = self._stored_bytes = 0
         self._rows: list[dict] = []
         # Shell command to [times run, run again after a failure, last run failed].
@@ -142,12 +144,13 @@ class TurnSignals(HookProvider):
             "ok": ok, "seconds": seconds,
         })
 
-    def saw_notes(self, entries) -> None:
-        """Called with what a memory search returned; records each note's file once, in order."""
+    def saw_notes(self, entries, label: str = "") -> None:
+        """Called with what a memory search returned; records each note's file once, in order, after
+        `label` (empty for the workspace's own notes, so older records read the same)."""
         with self._lock:
             for entry in entries:
                 path = (getattr(entry, "metadata", None) or {}).get("path")
-                if isinstance(path, str) and (note := PurePosixPath(path).name) and note not in self.notes:
+                if isinstance(path, str) and (note := PurePosixPath(path).name) and (note := label + note) not in self.notes:
                     self.notes.append(note)
 
     def take_rows(self) -> list[dict]:
@@ -170,8 +173,12 @@ class TurnSignals(HookProvider):
                 "skills_used": list(self.skills_used), "notes": list(self.notes),
                 "tool_calls": self.tool_calls, "tool_errors": self.tool_errors, "command_failures": self.command_failures,
                 "subagent_calls": self.subagent_calls, "subagent_errors": self.subagent_errors,
-                "tainted": bool(self.taint_sources), "taint_sources": list(self.taint_sources), "truncated": self.truncated,
+                "tainted": bool(self.taint_sources), "taint_sources": list(self.taint_sources), "truncated": self.truncated, "retry": self.retry,
             }
+
+
+# By note store name (its folder), so the reviewer and evals can tell which notes were shown.
+STORE_LABELS = {"user-memory": "user/", "memory-after-failure": "after-failure/", "user-memory-after-failure": "user/after-failure/"}
 
 
 def watch_memory(agent, signals: TurnSignals) -> None:
@@ -181,10 +188,11 @@ def watch_memory(agent, signals: TurnSignals) -> None:
     manager = getattr(agent, "memory_manager", None)
     for store in getattr(manager, "_stores", None) or []:
         search = store.search
+        label = STORE_LABELS.get(store.name, "")
 
-        async def recorded(query, options=None, _search=search):
+        async def recorded(query, options=None, _search=search, _label=label):
             entries = await _search(query, options)
-            signals.saw_notes(entries)
+            signals.saw_notes(entries, _label)
             return entries
 
         store.search = recorded

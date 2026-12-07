@@ -228,11 +228,13 @@ def build_argv(
     tty: str | None = None,
     program: list[str] | None = None,
     protect_learned: bool = False,
+    user_id: str | None = None,
 ) -> list[str]:
     """`fsize_mb` is the largest file the jail may write; 0 lets it read and delete but not write.
     `tty` is the device path of a pseudo terminal the caller opened for this jail alone.
     `program` is an argv run in place of the script, found on the jail's PATH and never through a shell.
-    `protect_learned` mounts the workspace's learned files read-only, for the agent's own commands."""
+    `protect_learned` mounts the workspace's learned files read-only, for the agent's own commands,
+    and with `user_id` also that user's own skills, read-only at /user-skills."""
     workspace = workspace_dir(settings, workspace_id)
     home = home_dir(settings, workspace_id)
     if lib64_exists is None:
@@ -283,6 +285,10 @@ def build_argv(
         mounts, expected = learned_mounts(workspace)
         argv += mounts
         guard = _guard(expected)
+        if user_id:
+            from app import user_skills
+            # No inode guard as above: only the runner writes this folder, never a jail, so no link can be planted in it.
+            argv += ["-R", f"{user_skills.ensure_dir(settings, user_id)}:{user_skills.MOUNT}"]
     if script:
         # The command file, at the same path as outside; the jail sees no other file in its directory.
         argv += ["-R", str(script)]

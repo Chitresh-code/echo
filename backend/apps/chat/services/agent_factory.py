@@ -12,6 +12,8 @@ from strands.vended_tools.shell.shell import make_shell
 from strands_harness import create_harness
 
 from apps.agents.models.knowledge import Skill
+from apps.agents.services import knowledge_service
+from apps.agents.services.knowledge_service import USER_SKILLS_DIR
 from apps.chat.services import history
 from apps.chat.services.approvals import Approvals
 from apps.chat.services.delegation import Delegation
@@ -61,6 +63,10 @@ You are "{name}", an Echo agent. An Echo agent learns one job from its user and 
 
 {_fix_list(needs_fixing)}# Ending a turn
 Finish with a short Markdown summary: what you changed (files, commits), how you checked it, and anything you could not do or check."""
+
+
+RETRY_RULE = """# After a failed attempt
+The previous turn in this chat failed or was stopped by the user, so notes kept for that case are included this turn. Work out what went wrong before trying again."""
 
 
 APPROVAL_RULE = """# Approvals
@@ -127,11 +133,21 @@ def shell_tool(settings: Settings):
     )
 
 
-def memory_store(settings: Settings, workspace_id: str) -> FileMemoryStore:
-    """The workspace's notes, laid out as the harness's own default store (so notes from earlier
-    versions are found) but without extraction: the acting agent no longer decides what to keep, and
-    notes are only added when the user asks."""
-    return FileMemoryStore(name="memory", storage=LocalFileStorage(str(settings.data_dir / "memory" / workspace_id)).namespace(""), writable=True)
+def memory_store(settings: Settings, owner_id: str, scope: str = "workspace", load: str = "always") -> FileMemoryStore:
+    """One folder of notes, laid out as the harness's own default store (so notes from earlier
+    versions are found) but without extraction: the acting agent no longer decides what to keep.
+    Only the workspace's own always-loaded notes are writable, by the remember tool when the user
+    asks; the store name is the folder name, which `watch_memory` uses to label what was shown."""
+    folder = knowledge_service.notes_dir(settings, owner_id, scope, load)
+    return FileMemoryStore(name=folder.parent.name, storage=LocalFileStorage(str(folder)).namespace(""), writable=(scope, load) == ("workspace", "always"))
+
+
+def note_stores(settings: Settings, workspace_id: str, user_id: str, retry: str | None) -> list[FileMemoryStore]:
+    """The workspace's and the user's notes; on a turn after a failed or stopped one in the same
+    chat, also the notes kept for that case, which on other turns would only distract."""
+    pairs = [("workspace", workspace_id), *([("user", user_id)] if user_id else [])]
+    loads = ("always", "after_failure") if retry else ("always",)
+    return [memory_store(settings, owner, scope, load) for load in loads for scope, owner in pairs]
 
 
 def build_agent(
@@ -150,27 +166,34 @@ def build_agent(
     mcp: TurnMcp | None = None,
     user_id: str = "",
     signals: TurnSignals | None = None,
+    retry: str | None = None,
 ) -> Agent:
     """`model_key` is `provider/model`, recorded so a later turn on another model can tell.
     `side_model` summarizes fetched pages, so that work does not run on the
     turn's own model and reasoning effort. `delegation` reports the turn's subagents to its stream,
     `approvals` asks the user before tools that change something, for the agent and its subagents, and
     `mcp` holds the turn's started MCP clients, whose tools are already listed, so building the agent
-    does not wait on a server. `signals` records the turn's tool calls and the notes it is shown."""
+    does not wait on a server. `signals` records the turn's tool calls and the notes it is shown.
+    `user_id` is the workspace's owner, whose own notes and skills load too, and `retry` says the
+    chat's previous turn failed or was stopped."""
     root = f"{WORKSPACES_ROOT}/{workspace_id}"
     text = instructions(root, settings, name, job, needs_fixing)
+    if retry:
+        text += f"\n\n{RETRY_RULE}"
     if approvals is not None and approvals.mode == "ask":
         text += f"\n\n{APPROVAL_RULE}"
     if section := mcp_section(mcp):
         text += f"\n\n{section}"
-    notes = memory_store(settings, workspace_id)
+    stores = note_stores(settings, workspace_id, user_id, retry)
+    notes = stores[0]
     agent = create_harness(
         model=model,
-        sandbox=RunnerSandbox(workspace_id, settings.runner_socket, settings.command_timeout, protect_learned=True),
+        sandbox=RunnerSandbox(workspace_id, settings.runner_socket, settings.command_timeout, protect_learned=True, user_id=user_id or None),
         session={"id": chat_id, "dir": str(settings.data_dir / "sessions" / workspace_id)},
-        memory={"stores": [notes]},
-        # A path in the sandbox container; the skills plugin reads it through the sandbox.
-        skills=[f"{root}/.agent/skills"],
+        memory={"stores": stores},
+        # Paths in the jail; the skills plugin reads them through the sandbox. The user's own skills
+        # come first because the plugin keeps the last skill of a name, so the workspace's wins.
+        skills=[*([USER_SKILLS_DIR] if user_id else []), f"{root}/.agent/skills"],
         # The harness offers MCP clients to subagents by name, the same started connection.
         tools=[
             shell_tool(settings), process_tool(settings, workspace_id),

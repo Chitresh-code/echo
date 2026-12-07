@@ -592,3 +592,12 @@ def test_a_protected_process_cannot_write_learned_files(client, live_settings):
             break
         time.sleep(0.1)
     assert (path / "status").read_text().strip() != "0" and not (path / ".agent" / "x").exists()
+
+
+def test_user_skills_are_read_only_and_only_the_owners(client):
+    ws, user, other = new_ws(client), uuid.uuid4().hex, uuid.uuid4().hex
+    assert client.put(f"/users/{user}/skills/report", json={"files": {"SKILL.md": "mine"}}).status_code == 200
+    out, _, _ = run(client, ws, "cat /user-skills/report/SKILL.md; touch /user-skills/x || echo refused; ln -s / /user-skills/report/l || echo refused", protect_learned=True, user_id=user)
+    assert out.split() == ["mine", "refused", "refused"]
+    out, _, _ = run(client, ws, "ls /user-skills; ls /data 2>&1 | grep -c users || true", protect_learned=True, user_id=other)
+    assert "report" not in out

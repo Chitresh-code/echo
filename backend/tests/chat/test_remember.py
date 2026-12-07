@@ -2,6 +2,7 @@ import asyncio
 import shutil
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace as NS
 
 import pytest
 from strands.sandbox import ExecutionResult
@@ -20,6 +21,16 @@ PROMPT = "Tests run with PYTHONPATH=src pytest.   Please REMEMBER\n that for nex
 
 class Parent:
     pass
+
+
+@pytest.fixture(autouse=True)
+def no_skills(monkeypatch):
+    """The skills budget reads the workspace's skills through the runner; here there are none."""
+
+    async def read_skills(settings, ws):
+        return {}, False
+
+    monkeypatch.setattr(module.knowledge_service, "read_skills", read_skills)
 
 
 @pytest.fixture
@@ -187,3 +198,11 @@ async def test_the_commit_runs_protected_and_a_refusal_says_not_committed(turn, 
     monkeypatch.setattr(module, "RunnerSandbox", Refusing)
     status, text = await call(turn, request="please remember that", agents_md="# Rules\n")
     assert status == "success" and text.startswith("Saved, but not committed: Echo cannot protect"), text
+
+
+async def test_a_full_notes_budget_saves_nothing_and_says_what_to_do(turn, tmp_path, monkeypatch):
+    full = [NS(name=f"n{i}", text="x") for i in range(module.budgets.NOTES_MAX_COUNT)]
+    monkeypatch.setattr(module.knowledge_service, "list_notes", lambda settings, ws: full)
+    status, text = await call(turn, request="please remember that", note="Running tests\nUse pytest.")
+    assert status == "error" and "41 notes, over the limit of 40" in text and "retire notes" in text
+    assert not (tmp_path / "memory").exists() and turn[0].remembered == []

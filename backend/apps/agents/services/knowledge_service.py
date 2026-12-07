@@ -15,7 +15,9 @@ from apps.agents.models.knowledge import Note, Skill, Skills
 from apps.agents.services.paths import check_agent_id
 from core.config import Settings
 from core.errors import AppError
-from sandbox.runner_sandbox import RunnerSandbox
+import httpx
+
+from sandbox.runner_sandbox import RunnerSandbox, raise_for_runner_error, runner_client
 
 logger = logging.getLogger(__name__)
 
@@ -77,50 +79,125 @@ async def list_skills(settings: Settings, agent_id: str) -> Skills:
     return Skills(skills=skills, truncated=truncated)
 
 
-def _notes_dir(settings: Settings, agent_id: str) -> Path:
-    return settings.data_dir / "memory" / check_agent_id(agent_id)
+# Where the runner mounts the user's own skills in the agent's jail, read-only.
+USER_SKILLS_DIR = "/user-skills"
 
 
-def _note_files(settings: Settings, agent_id: str) -> list[Path]:
-    folder = _notes_dir(settings, agent_id)
+async def _user_skills_call(settings: Settings, method: str, user_id: str, name: str = "", body: dict | None = None) -> dict:
+    """User skills live on the runner's volume, since jails read and run them, so they are read and
+    written through the runner, which writes them outside any jail."""
+    # Checked here too so a name like ".." never reaches the runner's URL, where it would be resolved away.
+    if name and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", name):
+        raise AppError(404, "skill_not_found", "You have no skill with this name.")
+    path = f"/users/{check_agent_id(user_id)}/skills" + (f"/{name}" if name else "")
+    try:
+        async with runner_client(settings.runner_socket) as client:
+            response = await client.request(method, path, json=body)
+            await raise_for_runner_error(response)
+            return response.json()["data"]
+    except httpx.HTTPError as error:
+        logger.warning("User skills %s %s failed: %s", method, path, error)
+        raise AppError(502, "user_skills_unavailable", "Echo could not reach your skills just now. Try again in a moment.") from None
+
+
+async def read_user_skills(settings: Settings, user_id: str) -> dict[str, dict[str, str]]:
+    """Each of the user's own skills with all its files by path."""
+    return await _user_skills_call(settings, "GET", user_id)
+
+
+async def put_user_skill(settings: Settings, user_id: str, name: str, files: dict[str, str]) -> None:
+    """Replaces the whole skill with `files`."""
+    await _user_skills_call(settings, "PUT", user_id, name, {"files": files})
+
+
+async def delete_user_skill(settings: Settings, user_id: str, name: str) -> None:
+    await _user_skills_call(settings, "DELETE", user_id, name)
+
+
+async def list_user_skills(settings: Settings, user_id: str) -> Skills:
+    skills = []
+    for folder, files in (await read_user_skills(settings, user_id)).items():
+        status, description, problem = check_skill(folder, files.get("SKILL.md"))
+        skills.append(Skill(name=folder, description=description, path=f"{USER_SKILLS_DIR}/{folder}/SKILL.md", status=status, problem=problem))
+    return Skills(skills=skills, truncated=False)
+
+
+# Each scope and load mode is its own folder, side by side rather than nested, because the memory
+# store searches everything under its root. `memory/<workspace>` is where notes always were.
+NOTE_FOLDERS = {
+    ("workspace", "always"): "memory",
+    ("workspace", "after_failure"): "memory-after-failure",
+    ("user", "always"): "user-memory",
+    ("user", "after_failure"): "user-memory-after-failure",
+}
+LOADS = ("always", "after_failure")
+NOTE_NAME = re.compile(r"[a-z0-9][a-z0-9_.-]{0,99}")
+
+
+def notes_dir(settings: Settings, owner_id: str, scope: str = "workspace", load: str = "always") -> Path:
+    """`owner_id` is the workspace id for workspace scope and the user id for user scope; both are
+    32 hex characters, checked here because the id becomes a folder name."""
+    return settings.data_dir / NOTE_FOLDERS[(scope, load)] / check_agent_id(owner_id)
+
+
+def _note_files(settings: Settings, owner_id: str, scope: str, load: str) -> list[Path]:
+    folder = notes_dir(settings, owner_id, scope, load)
     files = [p for p in folder.glob("*.md") if p.is_file() and not p.is_symlink()] if folder.is_dir() else []
     return sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)
 
 
-def list_notes(settings: Settings, agent_id: str) -> list[Note]:
+def _find(settings: Settings, owner_id: str, scope: str, name: str) -> tuple[Path, str] | None:
+    # Matched against the files present, so nothing from the request is joined into a path.
+    for load in LOADS:
+        if match := next((p for p in _note_files(settings, owner_id, scope, load) if p.stem == name), None):
+            return match, load
+    return None
+
+
+def list_notes(settings: Settings, owner_id: str, scope: str = "workspace") -> list[Note]:
+    files = [(p, load) for load in LOADS for p in _note_files(settings, owner_id, scope, load)]
+    files.sort(key=lambda f: f[0].stat().st_mtime, reverse=True)
     return [
-        Note(name=p.stem, text=p.read_text(errors="replace"), updated_at=datetime.fromtimestamp(p.stat().st_mtime, UTC))
-        for p in _note_files(settings, agent_id)[:MAX_NOTES]
+        Note(name=p.stem, text=p.read_text(errors="replace"), updated_at=datetime.fromtimestamp(p.stat().st_mtime, UTC), load=load)
+        for p, load in files[:MAX_NOTES]
     ]
 
 
-def read_note(settings: Settings, agent_id: str, name: str) -> str | None:
-    match = next((p for p in _note_files(settings, agent_id) if p.stem == name), None)
-    return match.read_text(errors="replace") if match else None
+def read_note(settings: Settings, owner_id: str, name: str, scope: str = "workspace") -> str | None:
+    found = _find(settings, owner_id, scope, name)
+    return found[0].read_text(errors="replace") if found else None
 
 
-def write_note(settings: Settings, agent_id: str, name: str, text: str) -> None:
+def note_load(settings: Settings, owner_id: str, name: str, scope: str = "workspace") -> str | None:
+    found = _find(settings, owner_id, scope, name)
+    return found[1] if found else None
+
+
+def write_note(settings: Settings, owner_id: str, name: str, text: str, scope: str = "workspace", load: str | None = None) -> None:
     """Replaces or creates the note. `name` must already be a safe file stem (a note name as listed,
-    or one made by slugging a title), which the caller checks."""
-    if not re.fullmatch(r"[a-z0-9][a-z0-9_.-]{0,99}", name) or ".." in name:
+    or one made by slugging a title), which the caller checks. A name is one note per scope, so a
+    note given a new `load` moves folders; `load` None keeps how an existing note loads."""
+    if not NOTE_NAME.fullmatch(name) or ".." in name:
         raise AppError(400, "note_invalid", "A note's name is lowercase letters, digits and hyphens.")
-    folder = _notes_dir(settings, agent_id)
+    found = _find(settings, owner_id, scope, name)
+    load = load or (found[1] if found else "always")
+    folder = notes_dir(settings, owner_id, scope, load)
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / f"{name}.md"
     if path.is_symlink():
         raise AppError(400, "note_invalid", "This note cannot be written.")
     path.write_text(text)
+    if found and found[1] != load:
+        found[0].unlink()
 
 
-def delete_note(settings: Settings, agent_id: str, name: str) -> None:
-    # Matched against the files present, so nothing from the request is joined into a path.
-    match = next((p for p in _note_files(settings, agent_id) if p.stem == name), None)
-    if match is None:
-        raise AppError(404, "note_not_found", "This agent has no note with this name.")
-    match.unlink()
+def delete_note(settings: Settings, owner_id: str, name: str, scope: str = "workspace") -> None:
+    found = _find(settings, owner_id, scope, name)
+    if found is None:
+        raise AppError(404, "note_not_found", "There is no note with this name." if scope == "user" else "This agent has no note with this name.")
+    found[0].unlink()
 
 
-# shortcut: capped at 5000 files, so a skill folder past that (a vendored dependency) may miss a change; fine while skills are a few small files each.
 _HASH_SKILLS = f"[ -d {SKILLS_DIR} ] || exit 0; find {SKILLS_DIR} -type f -print0 | head -z -n 5000 | xargs -0 -r sha1sum"
 # The whole working copy as a git tree, tracked and untracked files alike and .gitignore honoured,
 # written through a copy of the index so the user's own staging is never touched. Copying the real

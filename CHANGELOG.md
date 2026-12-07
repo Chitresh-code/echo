@@ -8,7 +8,19 @@ Every change adds a line under the current version heading (the newest one, mark
 
 Until the first public release the major version stays 0. Each feature gets its own minor version (0.6.0, 0.7.0), and a fix shipped on its own between features gets the next patch version (0.6.1). When a version is finished, replace "in progress" with the date, set `version` in `backend/pyproject.toml` and `web/package.json` to it, and open the next heading above it marked "in progress" when work on the next one starts.
 
-## 0.20.0 (in progress)
+## 0.21.0 (2026-12-07)
+
+### Added
+- Your own notes and skills, which load in every workspace you own, next to each workspace's. A reviewer proposal says which scope it is for, and you can accept a new note or skill into the other scope (`scope` on accept). `GET` and `DELETE /api/user/notes[/{name}]` and `/api/user/skills[/{name}]` list and remove yours. A chat that read outside content (a page, a tool result) can never propose anything for your own scope.
+- Notes that load only after a failure: a note with load `after_failure` is offered only in a turn that follows a failed, timed out or stopped turn in the same chat, which is also told the last attempt went wrong. Accepting a proposed note can set its load (`load` on accept), and the turn's signals record `retry`.
+- `POST /api/agents/{id}/learning/move` moves a note or skill between the workspace and your own scope, or changes how a note loads, and records it in the ledger as `move`.
+- Budgets: each scope keeps at most 40 notes of 40,000 characters in all and 20 skills, and `AGENTS.md` at most 16,000 characters. `GET /api/agents/{id}/learning/budget` shows how full each is. A proposal that would go over is kept but flagged (`over_budget`) and cannot be accepted until you retire, merge or shorten something; `remember` refuses to save past a budget and says why. Retiring, merging and shortening always work, even over a limit. The reviewer sees each budget and is asked to merge or retire once one is 80% full.
+- Run migration `0010`, and rebuild the runner image, which now stores your own skills and mounts them read-only in each of your workspaces.
+
+### Changed
+- Auto-accepted notes stay in the workspace: anything for your own scope or over a budget waits for you.
+
+## 0.20.0 (2026-12-07)
 
 ### Added
 - A reviewer that looks for what a workspace should keep after a chat goes quiet (10 minutes after its last reply, set with `ECHO_REVIEW_QUIET_SECONDS`, 0 to turn it off). Code first looks for a reason to review: a correction or confirmation after the agent used tools, an edit you made to a file the agent wrote, a fix after a failure, or a first message much like another chat's. A chat with none is skipped without a model call. Otherwise one model call with no tools reads the new turns, with earlier ones for context, and may propose up to three changes to notes, skills or `AGENTS.md`: add, update, merge or retire. A proposal is kept only if it quotes your own words from the chat, names a reason code found, fits the same limits as `remember`, and its targets exist (or, to add, do not). Proposals the checks drop are listed on the review with why.

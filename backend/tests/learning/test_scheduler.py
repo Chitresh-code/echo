@@ -62,7 +62,7 @@ async def _with_key(settings, db, owner, credential_id):
 
 
 def _read_learned(settings):
-    async def read(_settings, agent_id):
+    async def read(_settings, agent_id, user_id=""):
         return proposals.Learned(None, {n.name: n.text for n in knowledge_service.list_notes(settings, agent_id)}, {})
     return read
 

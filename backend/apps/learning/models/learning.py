@@ -9,6 +9,10 @@ Kind = Literal["note", "skill", "agents_md"]
 # What showed there was something to learn. follow_up, which code finds, becomes correction or
 # confirmation once the reviewer has read what the user said.
 Trigger = Literal["user_edit", "fixed_failure", "correction", "confirmation", "repeat"]
+# workspace loads in this workspace only; user loads in every workspace of the user.
+Scope = Literal["workspace", "user"]
+# always: whenever its words match; after_failure: only in a turn after a failed or stopped turn in its chat.
+Load = Literal["always", "after_failure"]
 
 
 class ProposedChange(BaseModel):
@@ -25,6 +29,8 @@ class ProposedChange(BaseModel):
     trigger: Trigger
     quote: str = Field(description="The user's own words this rests on, copied exactly from one of their messages.")
     checked_against: list[str] = Field(default_factory=list, description="The existing items you compared this with, by name.")
+    scope: Scope = Field("workspace", description="Where it loads. user only for something about the user that holds in any workspace, not about this project. For update, merge and retire: the scope the target is listed in.")
+    load: Load | None = Field(None, description="Notes only. after_failure for a note that fixes a failure mode and would be noise on a normal turn: it is shown only after a failed attempt. Leave empty to keep how an existing note loads (always for a new one).")
 
 
 class ReviewerOutput(BaseModel):
@@ -46,8 +52,11 @@ class Proposal(BaseModel):
     trigger: Trigger
     quote: str
     checked_against: list[str]
-    # Where it loads: only this workspace for now.
-    scope: Literal["workspace"]
+    scope: Scope
+    # How a note loads; always for skills and AGENTS.md.
+    load: Load
+    # The budget accepting it would take over its limit, as {budget, scope, used, after, limit}; null when within.
+    over_budget: dict | None
     # The chat read content from outside the workspace (a web page, an MCP tool), which could have steered the reviewer.
     tainted: bool
     status: Literal["open", "accepted", "rejected"]
@@ -70,6 +79,10 @@ class Proposals(BaseModel):
 class AcceptBody(BaseModel):
     # The content to keep instead of the proposed one, in the same shape: {"text"} or {"files"}.
     content: dict | None = None
+    # Only for an add: where it loads instead of the proposed scope.
+    scope: Scope | None = None
+    # Only for a note: how it loads instead of the proposed load.
+    load: Load | None = None
 
 
 class RejectBody(BaseModel):
@@ -101,20 +114,23 @@ class Reviews(BaseModel):
 
 class LedgerEntry(BaseModel):
     id: str
-    proposal_id: str
-    op: Op
+    # Null for a move, which the user made without a proposal.
+    proposal_id: str | None
+    op: Literal["add", "update", "merge", "retire", "move"]
     kind: Kind
     target: str
     problem: str
     trigger: str
     expected: str
-    # The git commit that made the change; null for notes, which are not in git, or when it could not commit.
+    # The git commit that made the change; null for notes and user skills, which are not in git, or when it could not commit.
     commit: str | None
     commit_note: str | None
     model: str | None
     accepted_by: Literal["user", "auto"]
     # A note's text before the change, by note name (null where it did not exist), to put it back.
     before: dict | None
+    scope: Scope
+    load: Load | None
     at: UtcDateTime
 
 
@@ -131,3 +147,36 @@ class PolicyEntry(BaseModel):
 
 class Policy(BaseModel):
     entries: list[PolicyEntry]
+
+
+class MoveBody(BaseModel):
+    kind: Literal["note", "skill"]
+    name: str = Field(min_length=1, max_length=100)
+    scope: Scope = Field(description="Where it is now.")
+    to_scope: Scope
+    # Notes only; null keeps how it loads now.
+    load: Load | None = None
+
+
+class Used(BaseModel):
+    used: int
+    limit: int
+
+
+class NotesBudget(BaseModel):
+    count: Used
+    chars: Used
+
+
+class ScopeBudget(BaseModel):
+    notes: NotesBudget
+    skills: Used
+
+
+class WorkspaceBudget(ScopeBudget):
+    agents_md: Used
+
+
+class Budget(BaseModel):
+    workspace: WorkspaceBudget
+    user: ScopeBudget

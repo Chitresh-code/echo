@@ -31,6 +31,7 @@ turn_signals = sa.Table(
     sa.Column("overlapped", sa.Boolean),
     sa.Column("held_back", sa.JSON),
     sa.Column("truncated", sa.Boolean),
+    sa.Column("retry", sa.String),
     sa.Column("ended_at", sa.DateTime(timezone=True)),
 )
 turn_tool_calls = sa.Table(
@@ -63,6 +64,18 @@ async def previous(db: AsyncSession, agent_id: str) -> dict | None:
     query = sa.select(turn_signals).where(turn_signals.c.agent_id == agent_id).order_by(turn_signals.c.ended_at.desc()).limit(1)
     row = (await db.execute(query)).first()
     return dict(row._mapping) if row else None
+
+
+# The chat's last turn ending one of these makes the next turn a retry: a failure (timeouts end as
+# failed too) or the user stopping it, which is them saying the attempt was going wrong.
+RETRY_AFTER = {"failed": "failed", "stopped": "stopped"}
+
+
+async def retry_reason(db: AsyncSession, agent_id: str, chat_id: str) -> str | None:
+    """Why the chat's next turn is a retry ("failed", "stopped"), or None. Only this chat counts: a
+    failure in another chat is about another task."""
+    query = sa.select(turns.c.status).where(turns.c.agent_id == agent_id, turns.c.chat_id == chat_id).order_by(turns.c.n.desc()).limit(1)
+    return RETRY_AFTER.get((await db.execute(query)).scalar())
 
 
 async def get(db: AsyncSession, agent_id: str, chat_id: str, turn_id: str) -> dict | None:
