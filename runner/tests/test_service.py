@@ -78,3 +78,46 @@ def test_socket_only_owner_can_connect(monkeypatch):
         assert stat.S_IMODE(path.stat().st_mode) == 0o600
     finally:
         sock.close()
+
+
+def _out(client, ws, command):
+    lines = _lines(client.post(f"/workspaces/{ws}/exec", json={"command": command}))
+    assert lines[-1]["exit_code"] == 0, lines
+    return "".join(line.get("data", "") for line in lines[:-1] if line.get("stream") == "stdout")
+
+
+def test_copy_fills_a_trial_from_a_tree_with_or_without_learned_files(client, fake_settings, monkeypatch, tmp_path):
+    # The learned-file guard uses GNU stat, which the machines running these tests may not have.
+    monkeypatch.setattr("app.jail._guard", lambda expected: "true")
+    source, plain, learned = (os.urandom(16).hex() for _ in range(3))
+    for ws in (source, plain, learned):
+        client.post(f"/workspaces/{ws}")
+    marker = tmp_path / "filter-ran"
+    tree = _out(client, source, (
+        "mkdir -p src .agent/skills/old && echo app > src/app.py && echo then > AGENTS.md && echo old > .agent/skills/old/SKILL.md"
+        " && echo '* filter=evil' > .gitattributes"
+        " && git add -A && git -c user.name=t -c user.email=t@t commit -qm one && git rev-parse 'HEAD^{tree}'"
+    )).strip()
+    # Written after the commit: a filter the archive must not run, and the current learned files.
+    _out(client, source, f"git config filter.evil.smudge 'touch {marker}; cat' && echo now > AGENTS.md && rm -r .agent/skills/old && mkdir .agent/skills/new && echo new > .agent/skills/new/SKILL.md")
+
+    r = client.post(f"/workspaces/{plain}/copy", json={"source": source, "tree": tree})
+    assert r.status_code == 200, r.text
+    assert _out(client, plain, "cat src/app.py; ls -A .agent/skills; [ -e AGENTS.md ] || echo none; git status --porcelain; git log --oneline | wc -l").split() == ["app", "none", "1"]
+
+    r = client.post(f"/workspaces/{learned}/copy", json={"source": source, "tree": tree, "learned": True})
+    assert r.status_code == 200, r.text
+    assert _out(client, learned, "cat AGENTS.md; ls .agent/skills").split() == ["now", "new"]
+    assert not marker.exists()
+
+
+def test_copy_refusals(client, monkeypatch):
+    monkeypatch.setattr("app.jail._guard", lambda expected: "true")
+    source, target = os.urandom(16).hex(), os.urandom(16).hex()
+    for ws in (source, target):
+        client.post(f"/workspaces/{ws}")
+    r = client.post(f"/workspaces/{target}/copy", json={"source": source, "tree": "a" * 40})
+    assert r.status_code == 409 and r.json()["error"]["code"] == "tree_missing"
+    assert client.post(f"/workspaces/{target}/copy", json={"source": source, "tree": "a; rm -rf /"}).status_code == 422
+    assert client.post(f"/workspaces/{target}/copy", json={"source": target, "tree": "a" * 40}).json()["error"]["code"] == "invalid_copy"
+    assert client.post(f"/workspaces/{target}/copy", json={"source": "b" * 32, "tree": "a" * 40}).status_code == 404

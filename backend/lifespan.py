@@ -10,7 +10,7 @@ from apps.chat.repositories import chats
 from apps.chat.services import turn_service
 from apps.chat.services.legacy_import import import_older_chats
 from apps.chat.services.recorder import Writer
-from apps.learning.services import scheduler
+from apps.learning.services import run_loop, scheduler
 from apps.usage.services import tracing
 from core.config import get_settings
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -19,6 +19,8 @@ from core.db import create_engine, migrate
 from sandbox.runner_sandbox import raise_for_runner_error, runner_client
 
 logger = logging.getLogger(__name__)
+# How long shutdown waits for the review and check run loops to unwind; a trial deleting its copy is the slow part.
+SHUTDOWN_SECONDS = 15
 
 
 @asynccontextmanager
@@ -53,11 +55,16 @@ async def lifespan(app: FastAPI):
     app.state.chat_writer = Writer(app.state.db_engine)
     app.state.chat_writer.start()
     reviews = asyncio.create_task(scheduler.loop(settings, app.state.db_engine))
+    check_runs = asyncio.create_task(run_loop.loop(settings, app.state.db_engine))
     try:
         yield
     finally:
         # A review cut off here is running in the database and runs again at the next start.
         reviews.cancel()
+        # A trial cut off here is marked interrupted at the next start and its run goes on.
+        check_runs.cancel()
+        # Both must have unwound before the engine is disposed, or a database call cut off mid-way never returns.
+        await asyncio.wait([reviews, check_runs], timeout=SHUTDOWN_SECONDS)
         # Turns first, so their interrupted state is queued before the writer drains.
         await turn_service.shutdown()
         await app.state.chat_writer.stop()

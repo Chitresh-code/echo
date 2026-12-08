@@ -92,3 +92,25 @@ class RunnerSandbox(PosixShellSandbox):
                     (stderr if item["stream"] == "stderr" else stdout).append(item["data"])
                     yield StreamChunk(item["data"], item["stream"])
         raise OSError("The runner stream ended before the command finished.")
+
+
+# Copying a large repository is bounded by the runner's own limit (300 seconds); this is a backstop.
+_COPY_TIMEOUT = httpx.Timeout(330.0, connect=5.0)
+
+
+async def new_copy(socket_path: Path, workspace_id: str, source: str, tree: str, learned: bool) -> None:
+    """Makes `workspace_id`, a throwaway workspace no agent row points at, and fills it with `tree`
+    from `source`'s git, with `source`'s current learned files when `learned`. Raises AppError."""
+    async with runner_client(socket_path) as client:
+        client.timeout = _COPY_TIMEOUT
+        await raise_for_runner_error(await client.post(f"/workspaces/{workspace_id}"))
+        body = {"source": source, "tree": tree, "learned": learned}
+        await raise_for_runner_error(await client.post(f"/workspaces/{workspace_id}/copy", json=body))
+
+
+async def delete_copy(socket_path: Path, workspace_id: str) -> None:
+    """Deletes a throwaway workspace; one already gone is fine."""
+    async with runner_client(socket_path) as client:
+        response = await client.delete(f"/workspaces/{workspace_id}")
+        if response.status_code != 404:
+            await raise_for_runner_error(response)

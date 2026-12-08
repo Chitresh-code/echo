@@ -133,21 +133,21 @@ def shell_tool(settings: Settings):
     )
 
 
-def memory_store(settings: Settings, owner_id: str, scope: str = "workspace", load: str = "always") -> FileMemoryStore:
+def memory_store(settings: Settings, owner_id: str, scope: str = "workspace", load: str = "always", read_only: bool = False) -> FileMemoryStore:
     """One folder of notes, laid out as the harness's own default store (so notes from earlier
     versions are found) but without extraction: the acting agent no longer decides what to keep.
     Only the workspace's own always-loaded notes are writable, by the remember tool when the user
     asks; the store name is the folder name, which `watch_memory` uses to label what was shown."""
     folder = knowledge_service.notes_dir(settings, owner_id, scope, load)
-    return FileMemoryStore(name=folder.parent.name, storage=LocalFileStorage(str(folder)).namespace(""), writable=(scope, load) == ("workspace", "always"))
+    return FileMemoryStore(name=folder.parent.name, storage=LocalFileStorage(str(folder)).namespace(""), writable=not read_only and (scope, load) == ("workspace", "always"))
 
 
-def note_stores(settings: Settings, workspace_id: str, user_id: str, retry: str | None) -> list[FileMemoryStore]:
+def note_stores(settings: Settings, workspace_id: str, user_id: str, retry: str | None, read_only: bool = False) -> list[FileMemoryStore]:
     """The workspace's and the user's notes; on a turn after a failed or stopped one in the same
     chat, also the notes kept for that case, which on other turns would only distract."""
     pairs = [("workspace", workspace_id), *([("user", user_id)] if user_id else [])]
     loads = ("always", "after_failure") if retry else ("always",)
-    return [memory_store(settings, owner, scope, load) for load in loads for scope, owner in pairs]
+    return [memory_store(settings, owner, scope, load, read_only) for load in loads for scope, owner in pairs]
 
 
 def build_agent(
@@ -167,6 +167,8 @@ def build_agent(
     user_id: str = "",
     signals: TurnSignals | None = None,
     retry: str | None = None,
+    trial_of: str | None = None,
+    learned: bool = True,
 ) -> Agent:
     """`model_key` is `provider/model`, recorded so a later turn on another model can tell.
     `side_model` summarizes fetched pages, so that work does not run on the
@@ -175,7 +177,13 @@ def build_agent(
     `mcp` holds the turn's started MCP clients, whose tools are already listed, so building the agent
     does not wait on a server. `signals` records the turn's tool calls and the notes it is shown.
     `user_id` is the workspace's owner, whose own notes and skills load too, and `retry` says the
-    chat's previous turn failed or was stopped."""
+    chat's previous turn failed or was stopped.
+
+    `trial_of` makes it a check run's trial: `workspace_id` is then the trial's throwaway copy and
+    `trial_of` the workspace it was copied from, whose notes load read only when `learned`. A trial
+    keeps no session and has no remember tool, so it changes nothing outside its copy. Without
+    `learned` it loads no notes and no user skills, which is the arm the learned items are measured
+    against."""
     root = f"{WORKSPACES_ROOT}/{workspace_id}"
     text = instructions(root, settings, name, job, needs_fixing)
     if retry:
@@ -184,20 +192,25 @@ def build_agent(
         text += f"\n\n{APPROVAL_RULE}"
     if section := mcp_section(mcp):
         text += f"\n\n{section}"
-    stores = note_stores(settings, workspace_id, user_id, retry)
-    notes = stores[0]
+    if trial_of is None:
+        stores = note_stores(settings, workspace_id, user_id, retry)
+    else:
+        stores = note_stores(settings, trial_of, user_id, None, read_only=True) if learned else []
+        if not learned:
+            user_id = ""
+    remembers = signals is not None and trial_of is None
     agent = create_harness(
         model=model,
         sandbox=RunnerSandbox(workspace_id, settings.runner_socket, settings.command_timeout, protect_learned=True, user_id=user_id or None),
-        session={"id": chat_id, "dir": str(settings.data_dir / "sessions" / workspace_id)},
-        memory={"stores": stores},
+        session={"id": chat_id, "dir": str(settings.data_dir / "sessions" / workspace_id)} if trial_of is None else False,
+        memory={"stores": stores} if stores else False,
         # Paths in the jail; the skills plugin reads them through the sandbox. The user's own skills
         # come first because the plugin keeps the last skill of a name, so the workspace's wins.
         skills=[*([USER_SKILLS_DIR] if user_id else []), f"{root}/.agent/skills"],
         # The harness offers MCP clients to subagents by name, the same started connection.
         tools=[
             shell_tool(settings), process_tool(settings, workspace_id),
-            *([remember_tool(settings, workspace_id, notes, signals)] if signals else []),
+            *([remember_tool(settings, workspace_id, stores[0], signals)] if remembers else []),
             *(mcp.clients if mcp else ()),
         ],
         builtin_tools={
@@ -224,7 +237,7 @@ def build_agent(
         interventions=[approvals] if approvals is not None else None,
         instructions=text,
         callback_handler=None,
-        trace_attributes=tracing.turn_attributes(user_id, workspace_id, chat_id),
+        trace_attributes=tracing.turn_attributes(user_id, trial_of or workspace_id, chat_id),
     )
     delegation.parent, delegation.rules = agent, shared_rules(root, settings)
     if signals is not None:

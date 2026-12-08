@@ -37,6 +37,8 @@ class Settings:
     max_agents: int = 50
     # Turns one user may have running at once, across all their chats.
     max_running_turns: int = 2
+    # Check run trials at once in this api process, apart from chat turns so a run never blocks a chat.
+    check_run_concurrency: int = 2
     # Where previews of the agents' dev servers are served, as scheme://domain[:port], each agent and
     # port on its own subdomain. None turns previews off.
     preview_url: str | None = None
@@ -132,6 +134,7 @@ def load_settings(env: Mapping[str, str] = os.environ) -> Settings:
         secret_key=_secret_key(env),
         max_agents=_positive_int(env, "ECHO_MAX_AGENTS", 50),
         max_running_turns=_positive_int(env, "ECHO_MAX_RUNNING_TURNS", 2),
+        check_run_concurrency=_positive_int(env, "ECHO_CHECK_RUN_CONCURRENCY", 2),
         preview_url=_preview_url(env, public_url),
         review_quiet_seconds=_positive_int(env, "ECHO_REVIEW_QUIET_SECONDS", 600, allow_zero=True),
     )

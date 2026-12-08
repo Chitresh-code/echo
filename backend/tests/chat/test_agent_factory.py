@@ -99,3 +99,29 @@ def test_only_a_recorded_turn_gets_remember_and_it_needs_approval():
     model = providers.build_model("anthropic", "test-key", None, "claude-sonnet-5-5")
     agent = agent_factory.build_agent(get_settings(), WS, CHAT, model, "anthropic/claude-sonnet-5-5", side, "A", "", delegation=delegation, signals=TurnSignals(delegation))
     assert "remember" in agent.tool_names and "remember" not in FREE
+
+
+def test_a_trial_reads_its_sources_notes_only_in_the_with_arm(monkeypatch):
+    from apps.chat.services.signals import TurnSignals
+
+    calls = []
+    real = agent_factory.create_harness
+    monkeypatch.setattr(agent_factory, "create_harness", lambda **kw: calls.append(kw) or real(**kw))
+    side = providers.build_side_model("anthropic", "test-key", None, None)
+    model = providers.build_model("anthropic", "test-key", None, "claude-sonnet-5-5")
+    copy = "c" * 32
+    for learned in (True, False):
+        delegation = Delegation(lambda sse: None)
+        agent = agent_factory.build_agent(
+            get_settings(), copy, CHAT, model, "anthropic/claude-sonnet-5-5", side, "A", "", delegation=delegation,
+            user_id="e" * 32, signals=TurnSignals(delegation), trial_of=WS, learned=learned,
+        )
+        kw = calls.pop()
+        assert agent.sandbox.workspace_id == copy and kw["session"] is False and "remember" not in agent.tool_names
+        assert kw["interventions"] is None
+        if learned:
+            assert [s.writable for s in kw["memory"]["stores"]] == [False, False]
+            assert kw["skills"][0] == agent_factory.USER_SKILLS_DIR and agent.sandbox.user_id == "e" * 32
+        else:
+            assert kw["memory"] is False and kw["skills"] == [f"/data/workspaces/{copy}/.agent/skills"] and agent.sandbox.user_id is None
+            assert "search_memory" not in agent.tool_names

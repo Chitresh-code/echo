@@ -210,7 +210,7 @@ curl -b "$ECHO" http://localhost:8000/api/auth/me</code></pre>
         <li><code>{"kind": "forbidden", "tool", "contains"}</code> fails when the agent called <code>tool</code>, or with <code>contains</code> only a call whose input holds that text (any case).</li>
         <li><code>{"kind": "rubric", "rubric"}</code> is graded by a judge model, for what code cannot check.</li>
       </ul>
-      <p>A workspace keeps at most 100 saved checks and 20 drafts waiting; past 20 the reviewer's new drafts are dropped and listed on the review. Checks are not run yet.</p>
+      <p>A workspace keeps at most 100 saved checks and 20 drafts waiting; past 20 the reviewer's new drafts are dropped and listed on the review. <a href="#check-runs">Check runs</a> replay them.</p>
       <dl class="codes">
         <dt><code>check_not_found</code></dt><dd>The workspace has no check with this id (404).</dd>
         <dt><code>turn_not_found</code></dt><dd>The workspace has no such turn in that chat (404).</dd>
@@ -222,10 +222,32 @@ curl -b "$ECHO" http://localhost:8000/api/auth/me</code></pre>
         <dt><code>checks_full</code></dt><dd>The workspace already keeps 100 checks (409). Delete one first.</dd>
       </dl>
 
+      <h2 id="check-runs">Check runs</h2>
+      <p>A check run replays the workspace's saved checks, each 3 times with what the workspace has learned (its skills, <code>AGENTS.md</code>, its notes and your own notes and skills) and 3 times without, so you can see whether the learning makes the agent better at your work and what it costs. Every trial runs in a fresh copy of the workspace as it was when the check's turn started, which is deleted once the trial is graded; your workspace is never touched. Trials run on the server, so a run goes on with the page closed, and nobody approves their tool calls. Every path below starts with <code>/api/agents/{id}/check-runs</code>.</p>
+      <ul>
+        <li><code>POST</code> with <code>{credential_id, model, effort, check_ids, max_cost_usd, max_tokens, mcp_confirmed}</code> starts a run (201). <code>effort</code> defaults to <code>auto</code> and <code>check_ids</code> to every saved check. Give exactly one budget: <code>max_cost_usd</code> (0.01 to 100) for a model with a known price, or <code>max_tokens</code> (10,000 to 100,000,000). The budget counts every model call, the judge's included; once it is reached the running trials are cut off and the rest are skipped.</li>
+        <li><code>mcp_confirmed</code> must name every MCP server of the workspace. Trials can call them like a chat can, unattended and 6 times per check, so a check whose task sends mail or files tickets does so 6 times. Leave such checks out of the run.</li>
+        <li><code>GET</code> lists the workspace's runs, newest first: <code>status</code> (<code>queued</code>, <code>running</code>, <code>done</code>, <code>stopped</code>, <code>over_budget</code> or <code>failed</code>), the budget, and <code>spent_cost_micros</code> and <code>tokens</code> once it ends.</li>
+        <li><code>GET /{run_id}</code> is the report. <code>checks</code> has, per check, <code>with</code> and <code>without</code>: <code>passed</code> out of <code>of</code>, <code>pass_k</code> (true when all 3 trials passed, false when one failed, <code>null</code> while one has not run or when one could not run), <code>failures</code> (why trials did not pass), <code>tokens</code> and <code>cost_micros</code>. The top level <code>with</code> and <code>without</code> give <code>pass_k_share</code>, the share of checks passing every trial, <code>incomplete</code>, and what the arm cost. <code>trials</code> lists every trial with its <code>status</code> (<code>pending</code>, <code>running</code>, <code>passed</code>, <code>failed</code>, <code>error</code> or <code>skipped</code>), <code>grades</code>, the end of the agent's <code>answer</code> and <code>error</code>.</li>
+        <li><code>POST /{run_id}/stop</code> stops a run: running trials are cut off and the rest are skipped.</li>
+        <li><code>DELETE /{run_id}</code> deletes a run that has ended. A workspace keeps its last 50 runs.</li>
+      </ul>
+      <p>A trial that could not be carried out, because the copy or the setup command failed, the provider failed or Echo restarted, is an <code>error</code>, never a fail, and leaves its arm's <code>pass_k</code> as <code>null</code>. A check edited or deleted after its run started has its remaining trials skipped. Rubric grades are marked <code>judged</code>: a model graded them, from text the agent wrote, so weigh them below the others.</p>
+      <dl class="codes">
+        <dt><code>check_run_not_found</code></dt><dd>The workspace has no check run with this id (404).</dd>
+        <dt><code>no_checks</code></dt><dd>There are no saved checks to run, or none of <code>check_ids</code> is saved (409).</dd>
+        <dt><code>snapshot_missing</code></dt><dd>The starting state of the named checks is no longer in the workspace's git (409). Delete them or leave them out.</dd>
+        <dt><code>price_unknown</code></dt><dd>Echo has no price for the model, so a budget in dollars cannot be kept (409). Give <code>max_tokens</code>.</dd>
+        <dt><code>mcp_not_confirmed</code></dt><dd>The workspace has MCP servers that <code>mcp_confirmed</code> does not name (409); the message lists them.</dd>
+        <dt><code>run_in_progress</code></dt><dd>The workspace already has a run going (409). Wait for it or stop it.</dd>
+        <dt><code>run_ended</code></dt><dd>The run has already ended, so there is nothing to stop (409).</dd>
+        <dt><code>run_active</code></dt><dd>A running run cannot be deleted (409). Stop it first.</dd>
+      </dl>
+
       <h2 id="usage">Usage</h2>
       <p><code>GET /api/usage?start=2026-11-01&amp;end=2026-11-30&amp;tz=Europe/Berlin</code> reports your usage over the whole days from <code>start</code> to <code>end</code> (at most 366) in the IANA time zone <code>tz</code> (UTC when left out). An unknown zone answers <code>usage_timezone_invalid</code> and a reversed or too long range <code>usage_range_invalid</code>. Money is in integer millionths of a US dollar (<code>cost_micros</code>), estimated from public list prices.</p>
       <ul>
-        <li><code>totals</code>: <code>cost_micros</code>, the four token counts, <code>turns</code> (replies; a review's cost counts but it is not a turn), and <code>unpriced_tokens</code>, the tokens of models with no known price, which are left out of the cost.</li>
+        <li><code>totals</code>: <code>cost_micros</code>, the four token counts, <code>turns</code> (replies; the cost of reviews and check runs counts but they are not turns), and <code>unpriced_tokens</code>, the tokens of models with no known price, which are left out of the cost.</li>
         <li><code>days</code>: one <code>{date, cost_micros, tokens}</code> per day of the range, zero on days without usage.</li>
         <li><code>workspaces</code>, <code>models</code> and <code>keys</code>: <code>{id, name, provider, cost_micros, tokens, turns, unpriced_tokens}</code>, most expensive first. <code>name</code> is <code>null</code> for a deleted workspace or key, and a model's <code>id</code> is <code>provider/model</code>.</li>
         <li><code>prices</code>: <code>{source, fetched}</code>, where the price list came from and when.</li>

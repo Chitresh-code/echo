@@ -263,13 +263,14 @@ async def set_for_agent(settings: Settings, db: AsyncSession, owner_id: str, age
     return await get_for_agent(settings, db, owner_id, agent_id)
 
 
-async def turn_servers(settings: Settings, db: AsyncSession, agent_id: str, owner_id: str) -> list[connect.TurnServer]:
-    """The agent's servers with their secrets, for one turn. Local servers run in the agent's workspace."""
+async def turn_servers(settings: Settings, db: AsyncSession, agent_id: str, owner_id: str, run_in: str | None = None) -> list[connect.TurnServer]:
+    """The agent's servers with their secrets, for one turn. Local servers run in the agent's
+    workspace, or in `run_in`, a check run's copy of it, so a trial never touches the real one."""
     servers = []
     for row in await mcp_servers.for_agent(db, agent_id, owner_id):
         blob = _open(settings, row["secret"])
         if row["kind"] == "local":
-            local = runner_stdio.Local(agent_id, settings.runner_socket, row["command"], row["args"] or [], blob.get("env", {}))
+            local = runner_stdio.Local(run_in or agent_id, settings.runner_socket, row["command"], row["args"] or [], blob.get("env", {}))
             servers.append(connect.TurnServer(row["id"], row["name"], "", row["status"], tools_hash=row["tools_hash"], local=local))
             continue
         provider = oauth.Guarded(row["name"], row["url"], settings, blob) if row["auth"] == "oauth" else None

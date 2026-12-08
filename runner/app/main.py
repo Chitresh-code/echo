@@ -7,6 +7,7 @@ import contextlib
 import json
 import logging
 import os
+import shlex
 import shutil
 import socket
 from collections.abc import AsyncIterator
@@ -67,6 +68,34 @@ class ExecRequest(BaseModel):
     protect_learned: bool = False
     # With protect_learned, the workspace owner's own skills are mounted read-only too.
     user_id: str | None = None
+
+
+class CopyRequest(BaseModel):
+    # The workspace whose git holds the tree.
+    source: str
+    tree: str = Field(pattern=r"^[0-9a-f]{40}([0-9a-f]{24})?$")
+    # Also copy the source's current .agent/skills and AGENTS.md, in place of any in the tree.
+    learned: bool = False
+
+
+# A copy is one tree of a workspace that fits its disk limit; five minutes covers a slow disk.
+COPY_TIMEOUT = 300
+# Exit code of the copy's first step when the source has no such tree (or no repository).
+_NO_TREE = 4
+
+
+def tree_archive(root: str, tree: str) -> str:
+    """Writes `tree` from the repository at `root` to stdout as a tar. Git reads the objects through
+    a scratch repository of its own, so nothing the agent wrote in .git/config, hooks or its home's
+    git config (filters, fsmonitor) is read or run, and the archive is exactly the stored tree."""
+    return (
+        f"cd {shlex.quote(root)} && [ -d .git/objects ] || exit {_NO_TREE}\n"
+        "export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1\n"
+        'g=$(mktemp -d) && trap \'rm -rf "$g"\' EXIT && git init -q --bare "$g" && printf \'%s\\n\' "$PWD/.git/objects" > "$g/objects/info/alternates" || exit 1\n'
+        'export GIT_DIR="$g"\n'
+        f'[ "$(git cat-file -t {tree} 2>/dev/null)" = tree ] || exit {_NO_TREE}\n'
+        f"git -c core.hooksPath=/dev/null archive --format=tar {tree}"
+    )
 
 
 def _error(status: int, code: str, message: str) -> JSONResponse:
@@ -234,6 +263,51 @@ def create_app(settings: jail.Settings) -> FastAPI:
     def check_workspace(workspace_id: str) -> None:
         if not jail.workspace_dir(settings, workspace_id).is_dir():
             raise jail.JailError("workspace_not_found", "There is no workspace with this id.", 404)
+
+    async def piped(source: str, source_command: str, target: str, target_command: str) -> tuple[jail.Exit, jail.Exit, str]:
+        # The source jail only reads, with its learned files protected like the agent's own commands.
+        src_argv, src_script = await prepare(source, source_command, COPY_TIMEOUT, protect_learned=True)
+        try:
+            dst_argv, dst_script = await prepare(target, target_command, COPY_TIMEOUT)
+        except BaseException:
+            src_script.unlink(missing_ok=True)
+            raise
+        try:
+            return await jail.pipe(src_argv, dst_argv, COPY_TIMEOUT)
+        finally:
+            src_script.unlink(missing_ok=True)
+            dst_script.unlink(missing_ok=True)
+
+    @app.post("/workspaces/{workspace_id}/copy")
+    async def copy_workspace(workspace_id: str, body: CopyRequest):
+        """Fills a fresh workspace with a tree of another one, for a trial run of a check. The
+        learned files never come from the tree: the copy has the source's current ones or none."""
+        check_workspace(workspace_id)
+        check_workspace(body.source)
+        if workspace_id == body.source:
+            return _error(400, "invalid_copy", "A workspace cannot be copied into itself.")
+        dst = shlex.quote(str(jail.workspace_dir(settings, workspace_id)))
+        src = str(jail.workspace_dir(settings, body.source))
+        steps = [(tree_archive(src, body.tree), f"cd {dst} && tar -xf - && rm -rf .agent/skills AGENTS.md && mkdir -p .agent/skills")]
+        if body.learned:
+            # .agent/skills always exists in a protected jail, so the archive is never empty.
+            steps.append((f"cd {shlex.quote(src)} && set -- && {{ [ -f AGENTS.md ] && set -- AGENTS.md; }}; tar -cf - .agent/skills \"$@\"", f"cd {dst} && rm -rf .agent/skills && tar -xf -"))
+        try:
+            for source_command, target_command in steps:
+                out, into, errors = await piped(body.source, source_command, workspace_id, target_command)
+                if out.exit_code == _NO_TREE:
+                    return _error(409, "tree_missing", "The source workspace's git no longer has this tree.")
+                if out.exit_code != 0 or into.exit_code != 0:
+                    logger.error("Copying into %s failed (%s, %s): %s", workspace_id, out, into, errors)
+                    return _error(500, "copy_failed", "The workspace could not be copied.")
+            # The trial's own starting commit, so the agent sees an ordinary repository and a diff has a base.
+            done = await run_to_end(workspace_id, "git -c core.hooksPath=/dev/null -c user.name=Echo -c user.email=agent@echo.local add -A && git -c core.hooksPath=/dev/null -c user.name=Echo -c user.email=agent@echo.local commit -qm 'Starting state' --allow-empty")
+            if done is None or done.exit_code != 0:
+                return _error(500, "copy_failed", "The workspace could not be copied.")
+        finally:
+            tasks.add(task := asyncio.create_task(usage.measure(settings, workspace_id)))
+            task.add_done_callback(tasks.discard)
+        return {"success": True, "data": {"id": workspace_id}}
 
     @app.post("/workspaces/{workspace_id}/processes")
     async def start_process(workspace_id: str, body: ProcessRequest):

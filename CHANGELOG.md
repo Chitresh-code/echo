@@ -8,6 +8,20 @@ Every change adds a line under the current version heading (the newest one, mark
 
 Until the first public release the major version stays 0. Each feature gets its own minor version (0.6.0, 0.7.0), and a fix shipped on its own between features gets the next patch version (0.6.1). When a version is finished, replace "in progress" with the date, set `version` in `backend/pyproject.toml` and `web/package.json` to it, and open the next heading above it marked "in progress" when work on the next one starts.
 
+## 0.23.0 (in progress)
+
+### Added
+- The runner can fill a new workspace with a tree from another workspace's git (`POST /workspaces/{id}/copy`), with that workspace's current learned files or with none. Git reads the tree through a scratch repository inside the source's jail, so nothing the agent wrote in its git config or hooks runs.
+- Check runs and their trials are stored (`check_runs`, `check_trials`). Run migration `0012`.
+- Graders for check runs: commands and file rules run in the trial's copy, with file text compared by the api and never put in a shell command; `unchanged` compares with a hash taken before the agent started; forbidden tools are read from the trial's recorded calls, subagents included; a rubric is judged by a model, and a judge that does not answer makes the trial an error, not a fail.
+- An agent can be built for a check run's trial: it works in the trial's copy, keeps no session, has no remember tool and asks no approvals. With the learned items it reads the workspace's and your notes read only and loads your skills; without them it loads no notes and no skills of yours.
+- Check runs run in the api's background, so they continue with the page closed. Each trial gets a fresh copy that is deleted once the trial is graded, on every path. At most `ECHO_CHECK_RUN_CONCURRENCY` trials (default 2) run at once in an api process, counted apart from chat turns. The run's budget is checked after every model call: once it is reached the running trials are cut off and the rest are skipped. A check edited or deleted after its run started has its trials skipped, so a report never mixes two versions of a check. A deleted key fails the run. After a restart, trials that were running are marked interrupted, their copies are deleted and the run goes on. Trial usage is recorded in the usage ledger with kind `check_run`.
+- `/api/agents/{id}/check-runs` starts, lists, reports, stops and deletes check runs. A run takes a key, a model and effort, optionally the checks to run, and exactly one budget: `max_cost_usd` (0.01 to 100) for a model with a known price, else `max_tokens` (10,000 to 100,000,000). Each check gets 3 trials with the workspace's learned items and 3 without, alternating, so a run cut short still has both arms of the checks it reached. The report gives, per check and arm, the trials passed, whether all 3 passed (`pass_k`, null when a trial errored, was skipped or has not run), why trials failed, and tokens and cost; per arm, the share of checks passing and what the arm cost. A run is refused with 409 when there are no saved checks to run (`no_checks`), when a check's starting state is gone from git (`snapshot_missing`), when a dollar budget is given for a model without a price (`price_unknown`), when the workspace has MCP servers that `mcp_confirmed` does not name (`mcp_not_confirmed`), or when a run is already going (`run_in_progress`). A running run cannot be deleted (`run_active`). A workspace keeps its last 50 runs.
+- The guide describes check runs (Developers, and What Echo learns).
+
+### Changed
+- Shutdown waits up to 15 seconds for the review and check run loops to stop before closing the database, so a database call cut off mid-way cannot hang the stop.
+
 ## 0.22.0 (2026-12-07)
 
 ### Added

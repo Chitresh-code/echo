@@ -396,3 +396,40 @@ async def _stop(proc: asyncio.subprocess.Process) -> None:
     except TimeoutError:
         proc.kill()
         await proc.wait()
+
+
+# The tail of each jail's stderr kept by `pipe`, for the log.
+PIPE_ERR_MAX = 2000
+
+
+async def pipe(source: list[str], target: list[str], timeout: int) -> tuple[Exit, Exit, str]:
+    """Runs two jails with the first one's stdout as the second one's stdin, as raw bytes (a tar
+    stream), and returns both exits and the tail of their stderr. Both are killed at the time limit."""
+    read, write = os.pipe()
+    procs: list[asyncio.subprocess.Process] = []
+    try:
+        procs.append(await asyncio.create_subprocess_exec(*source, stdin=asyncio.subprocess.DEVNULL, stdout=write, stderr=asyncio.subprocess.PIPE))
+        procs.append(await asyncio.create_subprocess_exec(*target, stdin=read, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE))
+    except BaseException:
+        for proc in procs:
+            await _stop(proc)
+        raise
+    finally:
+        # Only the jails hold the pipe now, so each sees the other end close when the other exits.
+        os.close(read)
+        os.close(write)
+    started = time.monotonic()
+    timed_out = False
+    try:
+        outputs = await asyncio.wait_for(asyncio.gather(*(p.communicate() for p in procs)), timeout + BACKSTOP_SECONDS)
+    except TimeoutError:
+        timed_out = True
+        outputs = [(b"", b"")] * 2
+    finally:
+        for proc in procs:
+            if proc.returncode is None:
+                await _stop(proc)
+    late = timed_out or time.monotonic() - started >= timeout
+    exits = [Exit(p.returncode, late and p.returncode in (KILLED_EXIT, -signal.SIGKILL, -signal.SIGTERM)) for p in procs]
+    errors = "\n".join(err.decode("utf-8", "replace")[-PIPE_ERR_MAX:] for _, err in outputs if err)
+    return exits[0], exits[1], errors

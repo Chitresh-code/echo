@@ -41,7 +41,8 @@ def _shares(rows: list[dict], key, names: dict[str, str], provider=None) -> list
     for row in rows:
         group = groups[key(row)]
         group["tokens"] += _tokens(row)
-        # A review's cost counts here but it is not a turn.
+        # A review's or check run's cost counts here but it is not a turn.
+        # shortcut: costs are not split by kind, so check runs show only inside their workspace's total; add a per kind breakdown with the usage screen.
         if row["kind"] == "turn":
             group["turns"].add(row["turn_id"])
         if row["cost_micros"] is None:

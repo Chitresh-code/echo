@@ -29,6 +29,7 @@ from core.responses import EnvelopeJSONResponse
 from core.web_app import WebHeadersMiddleware, csp, serve_web_app
 from apps.learning.routers.learning_router import router as learning_router
 from apps.learning.routers.user_router import router as user_router
+from apps.learning.routers.check_runs_router import router as check_runs_router
 from apps.learning.routers.checks_router import router as checks_router
 from lifespan import lifespan
 
@@ -86,6 +87,7 @@ def create_app(web_dir: Path | None = None) -> FastAPI:
     app.include_router(learning_router)
     app.include_router(user_router)
     app.include_router(checks_router)
+    app.include_router(check_runs_router)
 
     # The mount only matches /docs/..., so without this a bare /docs would reach the web app's
     # catch-all and show the app instead of the guide.
