@@ -16,7 +16,7 @@ from apps.agents.repositories.agents import agents
 from apps.credentials.services import credential_service
 from apps.credentials.services.providers import build_model
 from apps.learning.repositories import learning
-from apps.learning.services import checks, proposals, reviewer
+from apps.learning.services import checks, outcomes, proposals, reviewer
 from apps.learning.services.triggers import find_triggers
 from apps.usage.repositories import usage
 from apps.usage.services.meter import Meter
@@ -121,6 +121,8 @@ async def _run(settings: Settings, sessions, review: dict) -> None:
         tainted = any((t["signals"] or {}).get("tainted") for t in covered)
         if not found:
             await learning.update_review(db, review["id"], status="skipped", triggers=[], tainted=tainted, error=None, ended_at=now)
+            # A quiet turn counts toward a kept change holding.
+            await outcomes.settle(db, agent_id, now)
             await db.commit()
             return
         try:
@@ -134,8 +136,9 @@ async def _run(settings: Settings, sessions, review: dict) -> None:
             await db.commit()
             return
         policy = [p["reason"] for p in await learning.policy_for(db, agent_id, reviewer.POLICY_MAX)]
+        shown = await learning.live_changes(db, agent_id, reviewer.LIVE_MAX)
     learned = await proposals.read_learned(settings, agent_id, agent["owner_id"])
-    text = reviewer.prompt(turns, review["from_n"], found, reviewer.learned(learned), policy)
+    text = reviewer.prompt(turns, review["from_n"], found, reviewer.learned(learned), policy, reviewer.live(shown))
     meter = Meter(credential.provider)
     try:
         output = await reviewer.run(model, meter, text)
@@ -177,8 +180,18 @@ async def _run(settings: Settings, sessions, review: dict) -> None:
             drafts.append(checks.check_draft(draft, turns, review["from_n"], kinds))
         except ValueError as error:
             dropped.append({"target": f"check: {draft.title[:80]}", "why": str(error)})
+    misses = []
+    for i, miss in enumerate(output.misses):
+        if i >= reviewer.MAX_MISSES:
+            dropped.append({"target": f"miss: {miss.ledger_id[:outcomes.SHORT_ID]}", "why": f"more than {reviewer.MAX_MISSES} misses"})
+            continue
+        try:
+            misses.append(outcomes.check_miss(miss, shown, turns, review["from_n"]))
+        except ValueError as error:
+            dropped.append({"target": f"miss: {miss.ledger_id[:outcomes.SHORT_ID]}", "why": str(error)})
     async with sessions() as db:
         await learning.add_proposals(db, rows)
+        dropped += await outcomes.record_misses(db, agent_id, review, misses, datetime.now(UTC))
         await db.commit()
     # Pinning calls the runner, so it runs after the proposals are stored and cannot cost them.
     dropped += await checks.add_drafts(settings, sessions, review, drafts, tainted, datetime.now(UTC))
@@ -188,6 +201,7 @@ async def _run(settings: Settings, sessions, review: dict) -> None:
             db, review["id"], status="done", triggers=found, tainted=tainted, model=model_id, dropped=dropped,
             error=None, usage=meter.summary(), ended_at=datetime.now(UTC),
         )
+        await outcomes.settle(db, agent_id, datetime.now(UTC))
         await db.commit()
     if agent["auto_accept_notes"] and not tainted:
         await _auto_accept(settings, sessions, agent_id, agent["owner_id"], rows)

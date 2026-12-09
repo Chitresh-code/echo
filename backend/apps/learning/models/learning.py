@@ -34,9 +34,18 @@ class ProposedChange(BaseModel):
     load: Load | None = Field(None, description="Notes only. after_failure for a note that fixes a failure mode and would be noise on a normal turn: it is shown only after a failed attempt. Leave empty to keep how an existing note loads (always for a new one).")
 
 
+class Miss(BaseModel):
+    """A change kept earlier that the user had to correct again. Filled by the model, so checked in code."""
+
+    ledger_id: str = Field(description="The change's id, as shown in brackets in the list of changes kept earlier.")
+    turn: int = Field(description="The number of the turn whose user message corrects it again, as shown in the chat (## Turn <n>).")
+    quote: str = Field(description="The user's own words in that message, copied exactly.")
+
+
 class ReviewerOutput(BaseModel):
     proposals: list[ProposedChange] = Field(default_factory=list, description="At most 3. Empty, the default, when nothing is worth keeping.")
     checks: list[DraftCheck] = Field(default_factory=list, description="At most 2, only for a turn the user corrected. Usually empty.")
+    misses: list[Miss] = Field(default_factory=list, description="At most 3, only when the user corrected the agent about what a change kept earlier was meant to fix. Usually empty.")
 
 
 class ProposalGate(BaseModel):
@@ -147,6 +156,10 @@ class LedgerEntry(BaseModel):
     # Null for a change that is not gated (a workspace note, a move). Else `result` is passed, overridden
     # or ungated, with `reason` for the last two, and for a gate run its `run_id` and each arm's share of checks passing.
     gate: dict | None = None
+    # Null while it is watched (and for a retire or a move, which are not). Else `result` is missed,
+    # with the review, chat, turn number and the user's words that showed it, or held, with how many
+    # reviewed turns and chats it went through. Once set it never changes.
+    outcome: dict | None = None
 
 
 class Ledger(BaseModel):

@@ -79,6 +79,8 @@ ledger = sa.Table(
     sa.Column("load", sa.String),
     sa.Column("at", sa.DateTime(timezone=True)),
     sa.Column("gate", sa.JSON),
+    # A Python None is stored as SQL NULL, not JSON null, so "still watched" is one IS NULL test.
+    sa.Column("outcome", sa.JSON(none_as_null=True)),
 )
 write_policy = sa.Table(
     "write_policy", metadata,
@@ -266,9 +268,65 @@ async def add_ledger(db: AsyncSession, row: dict) -> None:
     await db.execute(ledger.insert().values(**row))
 
 
-async def ledger_for(db: AsyncSession, agent_id: str, limit: int) -> list[dict]:
-    query = sa.select(ledger).where(ledger.c.agent_id == agent_id).order_by(ledger.c.at.desc()).limit(limit)
+# The ledger ops that add or change something, whose outcome is watched; a retire or a move has
+# nothing that could hold or miss.
+WATCHED_OPS = ("add", "update", "merge")
+
+
+def _watching():
+    return sa.and_(ledger.c.op.in_(WATCHED_OPS), ledger.c.outcome.is_(None))
+
+
+async def ledger_for(db: AsyncSession, agent_id: str, limit: int, outcome: str | None = None) -> list[dict]:
+    """`outcome` is watching, missed or held; None lists every entry."""
+    query = sa.select(ledger).where(ledger.c.agent_id == agent_id)
+    if outcome == "watching":
+        query = query.where(_watching())
+    elif outcome is not None:
+        query = query.where(sa.func.json_extract(ledger.c.outcome, "$.result") == outcome)
+    return [dict(r) for r in (await db.execute(query.order_by(ledger.c.at.desc()).limit(limit))).mappings()]
+
+
+async def watching(db: AsyncSession, agent_id: str) -> list[dict]:
+    query = sa.select(ledger).where(ledger.c.agent_id == agent_id, _watching()).order_by(ledger.c.at)
     return [dict(r) for r in (await db.execute(query)).mappings()]
+
+
+async def live_changes(db: AsyncSession, agent_id: str, limit: int) -> list[dict]:
+    """The changes the reviewer is shown to name a miss against: the newest entry of each item that
+    is still watched or already missed, newest first. An older entry for the same item was replaced
+    by the newer one, so a miss is always pinned on the change that is live."""
+    query = sa.select(ledger).where(ledger.c.agent_id == agent_id, ledger.c.op.in_(WATCHED_OPS)).order_by(ledger.c.at.desc()).limit(limit * 3)
+    seen, out = set(), []
+    for row in (await db.execute(query)).mappings():
+        item = (row["kind"], row["target"], row["scope"])
+        if item in seen:
+            continue
+        seen.add(item)
+        if row["outcome"] is None or row["outcome"].get("result") == "missed":
+            out.append(dict(row))
+    return out[:limit]
+
+
+async def set_outcome(db: AsyncSession, agent_id: str, ledger_id: str, outcome: dict) -> bool:
+    """Settles a watched entry. False when it was settled meanwhile: an outcome is never changed."""
+    query = ledger.update().where(ledger.c.agent_id == agent_id, ledger.c.id == ledger_id, _watching()).values(outcome=outcome)
+    return (await db.execute(query)).rowcount == 1
+
+
+async def reviewed_turns_since(db: AsyncSession, agent_id: str, since: datetime) -> tuple[int, int]:
+    """How many ended turns of the workspace started after `since` that a finished review covered
+    (done, or skipped for having no trigger), and in how many chats. A turn whose review has not
+    run yet does not count, so it cannot make a change look held before anyone read it."""
+    covered = sa.exists().where(
+        reviews.c.agent_id == agent_id, reviews.c.chat_id == turns.c.chat_id, reviews.c.status.in_(("done", "skipped")),
+        reviews.c.from_n <= turns.c.n, reviews.c.to_n >= turns.c.n,
+    )
+    query = sa.select(sa.func.count(), sa.func.count(sa.distinct(turns.c.chat_id))).where(
+        turns.c.agent_id == agent_id, turns.c.started_at > since, turns.c.ended_at.is_not(None), covered,
+    )
+    count, chats_ = (await db.execute(query)).one()
+    return count, chats_
 
 
 async def add_policy(db: AsyncSession, row: dict) -> None:

@@ -89,8 +89,8 @@ async def review_chat(agent_id: OwnedAgent, chat_id: str, session: Db) -> Review
 
 
 @router.get("/ledger", summary="Every change the workspace kept from a proposal, newest first")
-async def list_ledger(agent_id: OwnedAgent, session: Db) -> Ledger:
-    return Ledger(entries=await learning.ledger_for(session, agent_id, LIST_MAX))
+async def list_ledger(agent_id: OwnedAgent, session: Db, outcome: Annotated[Literal["watching", "missed", "held"] | None, Query()] = None) -> Ledger:
+    return Ledger(entries=await learning.ledger_for(session, agent_id, LIST_MAX, outcome))
 
 
 @router.get("/write-policy", summary="The reasons proposals were rejected, which every review reads")

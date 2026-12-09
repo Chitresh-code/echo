@@ -40,8 +40,8 @@ def run(db, monkeypatch, tmp_path):
     monkeypatch.setattr(scheduler, "build_model", lambda *a: model)
     monkeypatch.setattr(proposals, "read_learned", _read_learned(settings))
 
-    async def go(answer, tainted=False, auto=False, attempts=0, checks=()):
-        model.replies = [[("tool", "ReviewerOutput", {"proposals": answer, "checks": list(checks)})]]
+    async def go(answer, tainted=False, auto=False, attempts=0, checks=(), misses=()):
+        model.replies = [[("tool", "ReviewerOutput", {"proposals": answer, "checks": list(checks), "misses": list(misses)})]]
         await add_turn(db, "1" * 32, prompt="add the deps")
         await add_turn(db, "2" * 32, prompt="No, always use pnpm here.")
         await db.execute(sa.text("update turns set credential_id='k', model='m'"))

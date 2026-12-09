@@ -8,7 +8,12 @@ Every change adds a line under the current version heading (the newest one, mark
 
 Until the first public release the major version stays 0. Each feature gets its own minor version (0.6.0, 0.7.0), and a fix shipped on its own between features gets the next patch version (0.6.1). When a version is finished, replace "in progress" with the date, set `version` in `backend/pyproject.toml` and `web/package.json` to it, and open the next heading above it marked "in progress" when work on the next one starts.
 
-## 0.24.0 (in progress)
+## 0.25.0 (in progress)
+
+### Added
+- Held or missed: every change kept from a proposal (an add, update or merge) is watched after it goes live. When a later review finds you correcting the agent about the very thing the change was meant to fix, it marks the change missed, quoting your words; the miss is kept only if your words are in a turn under review that started after the change went live. A change goes held once 5 later turns of the workspace, in at least 2 chats, were reviewed with no miss. Outcomes never change once set; fixing a missed change makes a new ledger entry that is watched again. Reviews see the changes kept earlier (up to 20) and a missed one with your words, and propose updating or retiring it rather than adding another item. Ledger entries carry `outcome`, and `GET /ledger?outcome=` takes `watching`, `missed` or `held`. Run migration `0014`, which adds the ledger's `outcome` column; existing entries start as watched.
+
+## 0.24.0 (2026-12-09)
 
 ### Added
 - A workspace can have a gate setting (`gate` on `PATCH /api/agents/{id}`): the key, model and effort that check learned changes before they go live, one budget per gate run (`max_cost_usd` for a model with a known price, else `max_tokens`), the MCP servers gate trials may call, and `on_new_model`. A key that is not yours is refused (`gate_invalid`), as is a dollar budget for a model without a price (`price_unknown`). Run migration `0013`, which also adds the gate's columns on proposals, the ledger and check runs; existing check runs are recorded as started by hand.
