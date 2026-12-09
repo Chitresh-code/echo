@@ -113,3 +113,19 @@ def test_the_reviewer_setting_takes_only_the_users_keys(client, ws, user):
     assert r.json()["data"]["reviewer"] == {"credential_id": key, "model": "claude-haiku-5-5", "effort": "high"} and r.json()["data"]["auto_accept_notes"]
     cleared = client.patch(f"/api/agents/{WS}", json={"reviewer": None})
     assert cleared.json()["data"]["reviewer"] is None and cleared.json()["data"]["auto_accept_notes"]
+
+
+def test_the_gate_setting_takes_only_the_users_keys_and_one_budget(client, ws, user):
+    gate = {"credential_id": "nope", "model": "claude-haiku-5-5", "max_tokens": 50_000}
+    bad = client.patch(f"/api/agents/{WS}", json={"gate": gate})
+    assert bad.status_code == 422 and bad.json()["error"]["code"] == "gate_invalid"
+    key = add_key(client, user)
+    assert client.patch(f"/api/agents/{WS}", json={"gate": {**gate, "credential_id": key, "max_cost_usd": 1}}).status_code == 422
+    unpriced = client.patch(f"/api/agents/{WS}", json={"gate": {"credential_id": key, "model": "no-such-model", "max_cost_usd": 1}})
+    assert unpriced.status_code == 409 and unpriced.json()["error"]["code"] == "price_unknown"
+    r = client.patch(f"/api/agents/{WS}", json={"gate": {**gate, "credential_id": key, "on_new_model": True}})
+    assert r.json()["data"]["gate"] == {
+        "credential_id": key, "model": "claude-haiku-5-5", "effort": "auto", "max_cost_usd": None, "max_tokens": 50_000, "mcp_confirmed": [], "on_new_model": True,
+    }
+    assert client.get(f"/api/agents/{WS}").json()["data"]["gate"]["max_tokens"] == 50_000
+    assert client.patch(f"/api/agents/{WS}", json={"gate": None}).json()["data"]["gate"] is None

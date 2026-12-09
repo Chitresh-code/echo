@@ -57,6 +57,7 @@ proposals = sa.Table(
     sa.Column("reason", sa.Text),
     sa.Column("created_at", sa.DateTime(timezone=True)),
     sa.Column("decided_at", sa.DateTime(timezone=True)),
+    sa.Column("gate", sa.JSON),
 )
 ledger = sa.Table(
     "ledger", metadata,
@@ -77,6 +78,7 @@ ledger = sa.Table(
     sa.Column("scope", sa.String),
     sa.Column("load", sa.String),
     sa.Column("at", sa.DateTime(timezone=True)),
+    sa.Column("gate", sa.JSON),
 )
 write_policy = sa.Table(
     "write_policy", metadata,
@@ -234,18 +236,27 @@ async def proposal(db: AsyncSession, agent_id: str, proposal_id: str) -> dict | 
     return dict(row) if row else None
 
 
-async def decide(db: AsyncSession, agent_id: str, proposal_id: str, status: str, at: datetime, reason: str | None = None) -> bool:
-    """Moves an open proposal to `status`. False when it was already decided."""
+async def decide(
+    db: AsyncSession, agent_id: str, proposal_id: str, status: str, at: datetime | None, reason: str | None = None,
+    from_: tuple[str, ...] = ("open",), **values,
+) -> bool:
+    """Moves a proposal in one of `from_` to `status`, with any other columns in `values`. False
+    when it had moved on meanwhile, so two requests never both act on it."""
     query = (
-        proposals.update().where(proposals.c.agent_id == agent_id, proposals.c.id == proposal_id, proposals.c.status == "open")
-        .values(status=status, reason=reason, decided_at=at)
+        proposals.update().where(proposals.c.agent_id == agent_id, proposals.c.id == proposal_id, proposals.c.status.in_(from_))
+        .values(status=status, reason=reason, decided_at=at, **values)
     )
     return (await db.execute(query)).rowcount == 1
 
 
-async def reopen(db: AsyncSession, agent_id: str, proposal_id: str) -> None:
+async def gating(db: AsyncSession) -> list[dict]:
+    """Every workspace's proposals waiting for their gate run."""
+    return [dict(r) for r in (await db.execute(sa.select(proposals).where(proposals.c.status == "gating"))).mappings()]
+
+
+async def reopen(db: AsyncSession, agent_id: str, proposal_id: str, status: str = "open") -> None:
     """Undoes a claim whose change could not be applied, so the user can try again."""
-    await db.execute(proposals.update().where(proposals.c.agent_id == agent_id, proposals.c.id == proposal_id).values(status="open", reason=None, decided_at=None))
+    await db.execute(proposals.update().where(proposals.c.agent_id == agent_id, proposals.c.id == proposal_id).values(status=status, reason=None, decided_at=None))
 
 
 # Ledger and write policy

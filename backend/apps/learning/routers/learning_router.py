@@ -1,7 +1,7 @@
 from datetime import UTC, datetime
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
 
 from apps.agents.routers.agent_router import CurrentUser, Db, OwnedAgent
 from apps.chat.repositories import chats
@@ -22,7 +22,7 @@ def _proposal_not_found() -> AppError:
 
 
 @router.get("/proposals", summary="What the reviewer proposes the workspace keeps, newest first")
-async def list_proposals(agent_id: OwnedAgent, session: Db, status: Annotated[Literal["open", "accepted", "rejected"] | None, Query()] = "open") -> Proposals:
+async def list_proposals(agent_id: OwnedAgent, session: Db, status: Annotated[Literal["open", "gating", "held", "accepted", "rejected"] | None, Query()] = "open") -> Proposals:
     return Proposals(proposals=await learning.proposals_for(session, agent_id, status, LIST_MAX))
 
 
@@ -34,14 +34,24 @@ async def get_proposal(agent_id: OwnedAgent, proposal_id: str, session: Db, user
     now = await proposals.read_learned(get_settings(), agent_id, user.id)
     text = now.get(found["kind"], found["target"], found["scope"])
     current = None if text is None else {"files": {"SKILL.md": text}} if found["kind"] == "skill" else {"text": text}
-    return ProposalDetail(**found, current=current, stale=found["status"] == "open" and proposals.stale(found, now))
+    return ProposalDetail(**found, current=current, stale=found["status"] in ("open", "held") and proposals.stale(found, now))
 
 
 # The user id passed on is always the signed-in user, who owns the workspace (OwnedAgent checked it),
 # so user scope items are only ever the workspace owner's own.
-@router.post("/proposals/{proposal_id}/accept", summary="Keep a proposal, as it is or with edited content, scope or load")
-async def accept_proposal(agent_id: OwnedAgent, proposal_id: str, body: AcceptBody, session: Db, user: CurrentUser) -> LedgerEntry:
-    return LedgerEntry(**await proposals.accept(get_settings(), session, agent_id, user.id, proposal_id, body.content, "user", datetime.now(UTC), body.scope, body.load))
+@router.post(
+    "/proposals/{proposal_id}/accept",
+    summary="Keep a proposal, as it is or with edited content, scope or load",
+    description="200 with the ledger entry when the change was applied; 202 with the proposal, now gating, when its gate run started.",
+)
+async def accept_proposal(agent_id: OwnedAgent, proposal_id: str, body: AcceptBody, session: Db, user: CurrentUser, response: Response) -> LedgerEntry | Proposal:
+    row = await proposals.accept(
+        get_settings(), session, agent_id, user.id, proposal_id, body.content, "user", datetime.now(UTC), body.scope, body.load, body.override_reason,
+    )
+    if row is not None:
+        return LedgerEntry(**row)
+    response.status_code = 202
+    return Proposal(**await learning.proposal(session, agent_id, proposal_id))
 
 
 @router.post("/learning/move", summary="Move a note or skill between this workspace and your own scope, or change how a note loads")

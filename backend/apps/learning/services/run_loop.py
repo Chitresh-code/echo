@@ -16,14 +16,13 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 from apps.credentials.services import credential_service
 from apps.learning.repositories import check_runs as repo
 from apps.learning.repositories import checks as checks_repo
-from apps.learning.services import trials
+from apps.learning.services import gate, trials
 from apps.mcp.services import mcp_service
 from apps.usage.repositories import usage
 from apps.usage.services.meter import Meter
 from core.config import Settings
 from core.db import as_utc
 from core.errors import AppError
-from sandbox.runner_sandbox import delete_copy
 
 logger = logging.getLogger(__name__)
 
@@ -133,7 +132,7 @@ async def sweep(settings: Settings, sessions) -> None:
         await db.commit()
     for workspace in leftovers:
         try:
-            await delete_copy(settings.runner_socket, workspace)
+            await trials.forget_copy(settings, workspace)
             async with sessions() as db:
                 await repo.forget_workspace(db, workspace)
                 await db.commit()
@@ -143,6 +142,8 @@ async def sweep(settings: Settings, sessions) -> None:
 
 async def _tick(sessions, settings: Settings, running: set[asyncio.Task]) -> None:
     _wake.clear()
+    # Here rather than where a run ends, so a gate whose run ended before a restart is still settled.
+    await gate.finish_ended(settings, sessions)
     while len(running) < settings.check_run_concurrency:
         async with sessions() as db:
             trial = await repo.next_pending(db, {run_id for run_id, live in _live.items() if live.over})

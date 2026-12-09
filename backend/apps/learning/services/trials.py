@@ -6,6 +6,7 @@ the agent."""
 import asyncio
 import logging
 import shlex
+import shutil
 import threading
 from collections.abc import Awaitable, Callable
 
@@ -13,6 +14,7 @@ from pydantic import BaseModel, Field, TypeAdapter
 from strands import Agent
 
 from apps.agents.repositories.agents import agents
+from apps.agents.services import knowledge_service
 from apps.chat.services import agent_factory
 from apps.chat.services.delegation import Delegation
 from apps.chat.services.signals import TurnSignals
@@ -20,7 +22,8 @@ from apps.credentials.models.credential import Credential
 from apps.credentials.services import providers
 from apps.learning.models.checks import Grader
 from apps.learning.repositories import check_runs as repo
-from apps.learning.services import graders
+from apps.learning.repositories import learning
+from apps.learning.services import graders, proposals
 from apps.mcp.services import mcp_service
 from apps.mcp.services.connect import TurnMcp
 from apps.usage.services.meter import Meter
@@ -110,7 +113,7 @@ async def run(
         return {"status": "error", "error": "The trial failed for a reason Echo did not expect. The server log has the details."}
     finally:
         try:
-            await delete_copy(settings.runner_socket, workspace)
+            await forget_copy(settings, workspace)
             async with sessions() as db:
                 await repo.forget_workspace(db, workspace)
                 await db.commit()
@@ -119,12 +122,62 @@ async def run(
             logger.warning("Could not delete the copy of trial %s", trial["id"], exc_info=True)
 
 
+async def forget_copy(settings: Settings, workspace: str) -> None:
+    """Deletes a trial's copy and the notes a gate trial froze under its id. The runner's delete
+    also removes the user skills frozen under it."""
+    await delete_copy(settings.runner_socket, workspace)
+    for scope, load in knowledge_service.NOTE_FOLDERS:
+        await asyncio.to_thread(shutil.rmtree, knowledge_service.notes_dir(settings, workspace, scope, load), ignore_errors=True)
+
+
+async def freeze(settings: Settings, source: str, user_id: str, copy: str) -> None:
+    """Copies the workspace's and the user's always-loaded notes and the user's skills under the
+    copy's id, so a gate trial reads today's state and the change it tests lands only in the copy."""
+    for scope, owner in (("workspace", source), ("user", user_id)):
+        folder = knowledge_service.notes_dir(settings, owner, scope)
+        if folder.is_dir():
+            # Links are copied as links; the note loader skips them, as it does in the real folder.
+            await asyncio.to_thread(shutil.copytree, folder, knowledge_service.notes_dir(settings, copy, scope), symlinks=True)
+    for name, files in (await knowledge_service.read_user_skills(settings, user_id)).items():
+        await knowledge_service.put_user_skill(settings, copy, name, files)
+
+
+async def _gate_change(sessions, run_row: dict) -> dict | None:
+    """The proposal a gate run tests, its `gate` holding what it was accepted with, or None for a
+    run that tests no change."""
+    if not run_row.get("proposal_id"):
+        return None
+    async with sessions() as db:
+        proposal = await learning.proposal(db, run_row["agent_id"], run_row["proposal_id"])
+    if proposal is None or not proposal["gate"]:
+        raise TrialError("The proposal this gate run tests was deleted.")
+    return proposal
+
+
+async def _apply_to_copy(settings: Settings, copy: str, change: dict) -> None:
+    """Applies the change to the frozen copy through the same checks and code as a real accept.
+    The copy's id owns both scopes here, so every kind of change lands in the copy."""
+    stored = change["gate"]
+    try:
+        prepared, final = await proposals._prepare(settings, copy, copy, change, stored["content"], stored["scope"], stored["load"])
+        await proposals.apply(settings, copy, copy, prepared, final, "gate")
+    except AppError as error:
+        raise TrialError(f"The change could not be applied to the copy: {error.message}") from None
+
+
 async def _run(settings, sessions, run_row, trial, check, credential, key, meter, cancel, mcp_changes) -> dict:
     workspace, source = trial["workspace_id"], run_row["agent_id"]
+    change = await _gate_change(sessions, run_row)
+    # A gate run compares today's state with and without the change, so both arms start learned.
+    learned = change is not None or trial["arm"] == "with"
     try:
-        await new_copy(settings.runner_socket, workspace, source, check["tree"], trial["arm"] == "with")
+        await new_copy(settings.runner_socket, workspace, source, check["tree"], learned)
+        if change is not None:
+            await freeze(settings, source, run_row["user_id"], workspace)
     except AppError as error:
         raise TrialError(f"The check's starting state could not be copied: {error.message}") from None
+    if change is not None and trial["arm"] == "with":
+        await _apply_to_copy(settings, workspace, change)
     sandbox = RunnerSandbox(workspace, settings.runner_socket, settings.command_timeout)
     checks = _graders.validate_python(check["graders"])
     hashes = await graders.start_hashes(sandbox, checks)
@@ -154,7 +207,8 @@ async def _run(settings, sessions, run_row, trial, check, credential, key, meter
                 signals.outside |= set(mcp.tool_info())
             agent = agent_factory.build_agent(
                 settings, workspace, trial["id"], model, f"{credential.provider}/{run_row['model']}", side, agent_row["name"], agent_row["job"],
-                delegation=delegation, mcp=mcp, user_id=run_row["user_id"], signals=signals, trial_of=source, learned=trial["arm"] == "with",
+                delegation=delegation, mcp=mcp, user_id=run_row["user_id"], signals=signals, trial_of=source, learned=learned,
+                learned_owner=workspace if change is not None else None,
             )
             async with agent:
                 result = await agent.invoke_async(check["prompt"], cancel_signal=cancel)

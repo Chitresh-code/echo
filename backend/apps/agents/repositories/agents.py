@@ -20,14 +20,15 @@ agents = sa.Table(
     sa.Column("approval_mode", sa.String),
     sa.Column("reviewer", sa.JSON),
     sa.Column("auto_accept_notes", sa.Boolean),
+    sa.Column("gate", sa.JSON),
 )
-_FIELDS = (agents.c.id, agents.c.name, agents.c.job, agents.c.created_at, agents.c.last_used_at, agents.c.approval_mode, agents.c.reviewer, agents.c.auto_accept_notes)
+_FIELDS = (agents.c.id, agents.c.name, agents.c.job, agents.c.created_at, agents.c.last_used_at, agents.c.approval_mode, agents.c.reviewer, agents.c.auto_accept_notes, agents.c.gate)
 
 
 async def add(db: AsyncSession, agent_id: str, owner_id: str, name: str = DEFAULT_NAME, job: str = "", approval_mode: str = "ask") -> Agent:
     row = {
         "id": agent_id, "name": name, "job": job, "created_at": datetime.now(UTC), "last_used_at": None, "approval_mode": approval_mode,
-        "reviewer": None, "auto_accept_notes": False,
+        "reviewer": None, "auto_accept_notes": False, "gate": None,
     }
     await db.execute(agents.insert().values(owner_id=owner_id, **row))
     return Agent(**row)

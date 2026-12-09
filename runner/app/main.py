@@ -198,6 +198,10 @@ def create_app(settings: jail.Settings) -> FastAPI:
         folders = [jail.workspace_dir(settings, workspace_id), jail.home_dir(settings, workspace_id)]
         if not any(f.exists() for f in folders):
             return _error(404, "workspace_not_found", "There is no workspace with this id.")
+        # A check run's throwaway copy can hold user skills frozen under its own id. Workspace and
+        # user ids are distinct random ids, and only an existing workspace gets here, so no real
+        # user's skills match.
+        folders.append(user_skills.skills_dir(settings, workspace_id).parent)
         # Before the folders go, so no process is left writing into them.
         await shells.stop_workspace(workspace_id)
         await servers.stop_workspace(workspace_id)

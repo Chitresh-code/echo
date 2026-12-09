@@ -8,6 +8,18 @@ Every change adds a line under the current version heading (the newest one, mark
 
 Until the first public release the major version stays 0. Each feature gets its own minor version (0.6.0, 0.7.0), and a fix shipped on its own between features gets the next patch version (0.6.1). When a version is finished, replace "in progress" with the date, set `version` in `backend/pyproject.toml` and `web/package.json` to it, and open the next heading above it marked "in progress" when work on the next one starts.
 
+## 0.24.0 (in progress)
+
+### Added
+- A workspace can have a gate setting (`gate` on `PATCH /api/agents/{id}`): the key, model and effort that check learned changes before they go live, one budget per gate run (`max_cost_usd` for a model with a known price, else `max_tokens`), the MCP servers gate trials may call, and `on_new_model`. A key that is not yours is refused (`gate_invalid`), as is a dollar budget for a model without a price (`price_unknown`). Run migration `0013`, which also adds the gate's columns on proposals, the ledger and check runs; existing check runs are recorded as started by hand.
+- The promotion gate. Accepting a learned skill, `AGENTS.md` rule or anything in your own scope starts a gate run when the workspace has a gate setting and saved checks: every saved check runs 3 times on the current state and 3 times with the change. The accept answers 202 with the proposal, now `gating`. The change goes live only if every check finished, the share of checks passing all 3 trials is not lower with it, and no check that passed without it fails with it; the content, scope and load you accepted with are applied then, after the same stale, name and budget checks as an accept. Otherwise the proposal is `held` with the reason, naming the checks. A held proposal can be rejected, accepted again (another gate run) or accepted with `override_reason`. Rejecting a gating proposal stops its run. With no gate setting, no saved checks, or for a note in your scope that loads only after a failure, the change goes live at once marked ungated with the reason. Workspace notes are not gated. Each ledger entry records the gate's result (`passed`, `overridden` or `ungated`) with its reason, run and each arm's share of checks passing. New errors: `proposal_gating`, `gate_key_missing`.
+- Check runs record what started them (`trigger`: `manual`, `gate` or `new_model`) and, for a gate run, its `proposal_id`. Gate and new-model runs queue behind a running one instead of being refused, and leave out MCP servers the gate setting does not name.
+- Gate trials run on a frozen copy: both arms start from the workspace's current learned files, notes and your own skills, copied under the trial's id, and only the `with` arm has the change applied, through the same checks and code as an accept. Your real notes and skills are never touched by a trial. The runner's workspace delete also removes skills stored under a deleted copy's id; rebuild the runner image.
+- New-model check runs: with `on_new_model` in the gate setting, the first turn on a model no check run of the workspace has used starts one run of every saved check on that model, with the turn's key and effort and the gate's budget and MCP servers. It is a report only and changes nothing. Two turns starting together make one run. A dollar budget for a model without a price stores the run as failed with the reason, so it is not tried again on every turn.
+
+### Changed
+- `GET /proposals?status=` also takes `gating` and `held`, and a held proposal reports whether it went stale.
+
 ## 0.23.0 (2026-12-08)
 
 ### Added

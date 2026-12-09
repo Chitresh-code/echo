@@ -17,6 +17,7 @@ from apps.chat.services.remember import AGENTS_MD, NOTE_MAX, SKILL_FILES_MAX, SK
 from apps.learning.models.learning import MoveBody, ProposedChange
 from apps.learning.repositories import learning
 from apps.learning.services import budgets
+from apps.learning.services import gate as gates
 from apps.learning.services.budgets import AGENTS_MD_MAX
 from core.config import Settings
 from core.errors import AppError
@@ -295,19 +296,11 @@ async def apply(settings: Settings, agent_id: str, user_id: str, proposal: dict,
     return None, head, note
 
 
-# shortcut: no undo route; the ledger keeps the commit or the note's earlier text, add an undo with the proposals UI.
-async def accept(
-    settings: Settings, db: AsyncSession, agent_id: str, user_id: str, proposal_id: str, content: dict | None, by: str, at: datetime,
-    scope: str | None = None, load: str | None = None,
-) -> dict:
-    """Applies an open proposal and records it in the ledger. Returns the ledger row. `user_id` is the
-    workspace's owner. `scope` (an add only) and `load` (a note only) replace the proposed ones. The
-    budget is checked again here, so a proposal flagged over budget goes through once there is room."""
-    proposal = await learning.proposal(db, agent_id, proposal_id)
-    if proposal is None:
-        raise AppError(404, "proposal_not_found", "This workspace has no proposal with this id.")
-    if proposal["status"] != "open":
-        raise _decided()
+async def _prepare(
+    settings: Settings, agent_id: str, user_id: str, proposal: dict, content: dict | None, scope: str | None, load: str | None,
+) -> tuple[dict, dict | None]:
+    """The proposal with the scope and load it is accepted with, and the content to apply, after the
+    checks that the change still fits the current state. Raises AppError."""
     if scope and scope != proposal["scope"] and (proposal["op"] != "add" or proposal["kind"] == "agents_md"):
         raise AppError(422, "proposal_invalid", "Only a new note or skill can be given another scope. Move an existing one instead.")
     if load and proposal["kind"] != "note":
@@ -323,7 +316,15 @@ async def accept(
     final = content if content is not None else proposal["content"]
     if found := over_budget(proposal["op"], proposal["kind"], proposal["scope"], proposal["target"], proposal["sources"], final, now):
         raise AppError(409, "over_budget", budgets.message(found))
-    if not await learning.decide(db, agent_id, proposal_id, "accepted", at):
+    return proposal, final
+
+
+async def apply_accepted(
+    settings: Settings, db: AsyncSession, agent_id: str, user_id: str, proposal: dict, final: dict | None, by: str, at: datetime, gate: dict | None,
+) -> dict:
+    """Claims the proposal from the status it was read in, applies it and records it in the ledger
+    with `gate`. Returns the ledger row. A change that could not be applied puts the proposal back."""
+    if not await learning.decide(db, agent_id, proposal["id"], "accepted", at, from_=(proposal["status"],), gate=None):
         raise _decided()
     await db.commit()
     ledger_id = learning.new_id()
@@ -331,26 +332,67 @@ async def accept(
         before, commit, commit_note = await apply(settings, agent_id, user_id, proposal, final, ledger_id)
     except Exception:
         # Nothing is recorded as accepted that was not applied; the user can try again.
-        await learning.reopen(db, agent_id, proposal_id)
+        await learning.reopen(db, agent_id, proposal["id"], "open" if proposal["status"] == "open" else "held")
         await db.commit()
         raise
     review = await learning.review(db, agent_id, proposal["review_id"])
     row = {
-        "id": ledger_id, "agent_id": agent_id, "proposal_id": proposal_id, "op": proposal["op"], "kind": proposal["kind"], "target": proposal["target"],
+        "id": ledger_id, "agent_id": agent_id, "proposal_id": proposal["id"], "op": proposal["op"], "kind": proposal["kind"], "target": proposal["target"],
         "problem": proposal["problem"], "trigger": proposal["trigger"], "expected": proposal["expected"], "commit": commit, "commit_note": commit_note,
         "model": review["model"] if review else None, "accepted_by": by, "before": before,
-        "scope": proposal["scope"], "load": proposal["load"] if proposal["kind"] == "note" else None, "at": at,
+        "scope": proposal["scope"], "load": proposal["load"] if proposal["kind"] == "note" else None, "at": at, "gate": gate,
     }
     await learning.add_ledger(db, row)
     await db.commit()
     return row
 
 
-async def reject(db: AsyncSession, agent_id: str, proposal_id: str, reason: str, at: datetime) -> None:
-    if await learning.proposal(db, agent_id, proposal_id) is None:
+# shortcut: no undo route; the ledger keeps the commit or the note's earlier text, add an undo with the proposals UI.
+async def accept(
+    settings: Settings, db: AsyncSession, agent_id: str, user_id: str, proposal_id: str, content: dict | None, by: str, at: datetime,
+    scope: str | None = None, load: str | None = None, override_reason: str | None = None,
+) -> dict | None:
+    """Applies an open or held proposal and records it in the ledger, returning the ledger row; or,
+    for a gated change, starts its gate run and returns None. `user_id` is the workspace's owner.
+    `scope` (an add only) and `load` (a note only) replace the proposed ones; for a held proposal
+    the content, scope and load it was accepted with before are used unless new ones are given.
+    `override_reason` applies a held proposal without another gate run. The budget is checked again
+    here, so a proposal flagged over budget goes through once there is room."""
+    proposal = await learning.proposal(db, agent_id, proposal_id)
+    if proposal is None:
         raise AppError(404, "proposal_not_found", "This workspace has no proposal with this id.")
-    if not await learning.decide(db, agent_id, proposal_id, "rejected", at, reason):
+    if proposal["status"] == "gating":
+        raise AppError(409, "proposal_gating", "This proposal's checks are still running. Wait for them, or reject it to stop them.")
+    if proposal["status"] not in ("open", "held"):
         raise _decided()
+    if override_reason is not None and proposal["status"] != "held":
+        raise AppError(422, "proposal_invalid", "Only a held proposal can be accepted with an override reason.")
+    if proposal["status"] == "held" and (held := proposal["gate"]):
+        content = content if content is not None else held["content"]
+        scope, load = scope or held["scope"], load or held["load"]
+    prepared, final = await _prepare(settings, agent_id, user_id, proposal, content, scope, load)
+    if override_reason is not None:
+        gate = {"result": "overridden", "reason": override_reason, "run_id": (proposal["gate"] or {}).get("run_id")}
+    elif not gates.gated(prepared):
+        gate = None
+    else:
+        reason = await gates.ungated_reason(db, agent_id, user_id, prepared)
+        if reason is None:
+            await gates.start(settings, db, agent_id, user_id, proposal, {"content": content, "scope": scope, "load": load, "by": by}, at)
+            return None
+        gate = {"result": "ungated", "reason": reason}
+    return await apply_accepted(settings, db, agent_id, user_id, prepared, final, by, at, gate)
+
+
+async def reject(db: AsyncSession, agent_id: str, proposal_id: str, reason: str, at: datetime) -> None:
+    """Turns down an open or held proposal, or a gating one, whose gate run is then stopped."""
+    proposal = await learning.proposal(db, agent_id, proposal_id)
+    if proposal is None:
+        raise AppError(404, "proposal_not_found", "This workspace has no proposal with this id.")
+    if not await learning.decide(db, agent_id, proposal_id, "rejected", at, reason, from_=("open", "gating", "held")):
+        raise _decided()
+    if proposal["status"] == "gating":
+        await gates.stop(db, agent_id, proposal["gate"]["run_id"], at)
     await learning.add_policy(db, {"id": learning.new_id(), "agent_id": agent_id, "proposal_id": proposal_id, "reason": reason, "at": at})
     await db.commit()
 

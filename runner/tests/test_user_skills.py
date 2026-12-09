@@ -62,3 +62,15 @@ def test_a_protected_jail_with_a_user_mounts_their_skills_read_only(settings, ws
     assert not any("user-skills" in a for a in jail.build_argv(settings, ws_id, None, 5, program=["true"], user_id=USER))
     with pytest.raises(jail.JailError):
         jail.build_argv(settings, ws_id, None, 5, program=["true"], protect_learned=True, user_id="../x")
+
+
+def test_deleting_a_workspace_removes_skills_frozen_under_its_id(client, fake_settings):
+    copy = "c" * 32
+    jail.workspace_dir(fake_settings, copy).mkdir(parents=True)
+    client.put(f"/users/{copy}/skills/report", json={"files": SKILL})
+    client.put(f"/users/{USER}/skills/report", json={"files": SKILL})
+    assert client.delete(f"/workspaces/{copy}").status_code == 200
+    assert not (fake_settings.data_dir / "users" / copy).exists() and client.get(f"/users/{USER}/skills").json()["data"] == {"report": SKILL}
+    # A user's id is never a workspace, so deleting it as one finds nothing and keeps their skills.
+    assert client.delete(f"/workspaces/{USER}").status_code == 404
+    assert client.get(f"/users/{USER}/skills").json()["data"] == {"report": SKILL}

@@ -39,6 +39,11 @@ class ReviewerOutput(BaseModel):
     checks: list[DraftCheck] = Field(default_factory=list, description="At most 2, only for a turn the user corrected. Usually empty.")
 
 
+class ProposalGate(BaseModel):
+    run_id: str
+    reason: str | None = None
+
+
 class Proposal(BaseModel):
     id: str
     review_id: str
@@ -61,10 +66,13 @@ class Proposal(BaseModel):
     over_budget: dict | None
     # The chat read content from outside the workspace (a web page, an MCP tool), which could have steered the reviewer.
     tainted: bool
-    status: Literal["open", "accepted", "rejected"]
+    # gating: accepted and waiting for its gate run; held: the gate run did not let it through.
+    status: Literal["open", "gating", "held", "accepted", "rejected"]
     reason: str | None
     created_at: UtcDateTime
     decided_at: UtcDateTime | None
+    # While gating or held: the check run (`run_id`) and, when held, why (`reason`).
+    gate: ProposalGate | None = None
 
 
 class ProposalDetail(Proposal):
@@ -85,6 +93,8 @@ class AcceptBody(BaseModel):
     scope: Scope | None = None
     # Only for a note: how it loads instead of the proposed load.
     load: Load | None = None
+    # Only for a held proposal: applies it although its gate run held it back, recording why in the ledger.
+    override_reason: str | None = Field(None, min_length=1, max_length=300)
 
 
 class RejectBody(BaseModel):
@@ -134,6 +144,9 @@ class LedgerEntry(BaseModel):
     scope: Scope
     load: Load | None
     at: UtcDateTime
+    # Null for a change that is not gated (a workspace note, a move). Else `result` is passed, overridden
+    # or ungated, with `reason` for the last two, and for a gate run its `run_id` and each arm's share of checks passing.
+    gate: dict | None = None
 
 
 class Ledger(BaseModel):

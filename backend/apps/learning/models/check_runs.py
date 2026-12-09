@@ -47,6 +47,9 @@ class CheckRun(BaseModel):
     created_at: UtcDateTime
     started_at: UtcDateTime | None
     ended_at: UtcDateTime | None
+    # manual, gate (checking one accepted proposal, `proposal_id`) or new_model (the first turn on a model).
+    trigger: str = "manual"
+    proposal_id: str | None = None
 
 
 class CheckRuns(BaseModel):

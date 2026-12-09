@@ -31,15 +31,27 @@ def not_found() -> AppError:
     return AppError(404, "check_run_not_found", "This workspace has no check run with this id.")
 
 
-async def create(settings: Settings, db: AsyncSession, agent_id: str, user_id: str, body: NewCheckRun, at: datetime) -> dict:
+async def create(
+    settings: Settings, db: AsyncSession, agent_id: str, user_id: str, body: NewCheckRun, at: datetime,
+    trigger: str = "manual", proposal_id: str | None = None, commit: bool = True,
+) -> dict | None:
+    """Stores a run and its trials and wakes the loop. `trigger` gate and new_model are automatic
+    runs: they queue behind an active run instead of being refused, and MCP servers the body does
+    not name are left out of their trials, since nobody is there to confirm them. A new_model run is
+    not made (None) when the workspace already has a run on that model. Without `commit` the caller
+    commits, so the run is stored in one step with its own change."""
     credential, key = await credential_service.with_key(settings, db, user_id, body.credential_id)
     # Refuses an effort the model does not take now, not in every trial later.
     providers.build_model(credential.provider, key, credential.base_url, body.model, body.effort)
-    max_cost = None
+    max_cost, unpriced = None, None
     if body.max_cost_usd is not None:
         if pricing.price_of(credential.provider, body.model) is None:
-            raise AppError(409, "price_unknown", f"Echo has no price for {body.model}, so a budget in dollars cannot be kept. Give max_tokens instead.")
-        max_cost = round(body.max_cost_usd * 1_000_000)
+            if trigger != "new_model":
+                raise AppError(409, "price_unknown", f"Echo has no price for {body.model}, so a budget in dollars cannot be kept. Give max_tokens instead.")
+            # Nobody is there to read an error, so the run is stored failed with the reason instead.
+            unpriced = f"Echo has no price for {body.model}, so the gate's dollar budget cannot be kept. Give the gate setting a token budget."
+        else:
+            max_cost = round(body.max_cost_usd * 1_000_000)
     saved = await checks_repo.list_for(db, agent_id, "saved", checks.MAX_SAVED)
     if body.check_ids is not None:
         saved = [c for c in saved if c["id"] in set(body.check_ids)]
@@ -49,7 +61,9 @@ async def create(settings: Settings, db: AsyncSession, agent_id: str, user_id: s
     if missing:
         raise AppError(409, "snapshot_missing", f"The starting state of these checks is no longer in the workspace's git: {', '.join(missing)}. Delete them or leave them out.")
     servers = sorted(row["name"] for row in await mcp_servers.for_agent(db, agent_id, user_id))
-    if unconfirmed := [s for s in servers if s not in body.mcp_confirmed]:
+    if trigger != "manual":
+        servers = [s for s in servers if s in body.mcp_confirmed]
+    elif unconfirmed := [s for s in servers if s not in body.mcp_confirmed]:
         raise AppError(
             409, "mcp_not_confirmed",
             f"Trials run unattended and may call this workspace's MCP servers 6 times per check: {', '.join(unconfirmed)}. Name them in mcp_confirmed to go ahead.",
@@ -58,20 +72,26 @@ async def create(settings: Settings, db: AsyncSession, agent_id: str, user_id: s
         "id": uuid.uuid4().hex, "agent_id": agent_id, "user_id": user_id, "credential_id": body.credential_id, "model": body.model, "effort": body.effort,
         "status": "queued", "max_cost_micros": max_cost, "max_tokens": body.max_tokens, "spent_cost_micros": None, "tokens": {},
         "check_versions": {c["id"]: as_utc(c["updated_at"]).isoformat() for c in saved}, "mcp_confirmed": servers, "error": None,
-        "created_at": at, "started_at": None, "ended_at": None,
+        "created_at": at, "started_at": None, "ended_at": None, "trigger": trigger, "proposal_id": proposal_id,
     }
+    if unpriced:
+        run |= {"status": "failed", "error": unpriced, "ended_at": at}
     # Arms alternate, so a run cut short by its budget still has both arms of the checks it reached.
-    trials = [
+    trials = [] if unpriced else [
         {"id": uuid.uuid4().hex, "run_id": run["id"], "check_id": c["id"], "title": c["title"], "arm": arm, "n": n, "status": "pending"}
         for c in saved for n in range(1, TRIALS + 1) for arm in ARMS
     ]
     for seq, trial in enumerate(trials, 1):
         trial["seq"] = seq
     async with _starting:
-        if await repo.active(db, agent_id):
+        if trigger == "manual" and await repo.active(db, agent_id):
             raise AppError(409, "run_in_progress", "This workspace already has a check run going. Wait for it to end or stop it.")
+        if trigger == "new_model" and await repo.has_model(db, agent_id, body.model):
+            return None
         await repo.prune(db, agent_id, KEEP - 1)
         await repo.add(db, run, trials)
+        if not commit:
+            return run
         await db.commit()
     run_loop.wake()
     return run

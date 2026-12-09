@@ -121,15 +121,15 @@ async def test_a_restart_errors_the_running_trial_deletes_its_copy_and_the_run_g
     async def delete_copy(socket, workspace):
         deleted.append(workspace)
 
-    monkeypatch.setattr(run_loop, "delete_copy", delete_copy)
+    monkeypatch.setattr(trials, "delete_copy", delete_copy)
     seen: list = []
     monkeypatch.setattr(trials, "run", fake_trial(seen))
     await start(db, status="running")
     first = (await repo.trials_of(db, RUN))[0]
-    await repo.claim(db, first["id"], "w" * 32, T0)
+    await repo.claim(db, first["id"], "e" * 32, T0)
     await db.commit()
     await run_loop.sweep(settings, sessions)
-    assert deleted == ["w" * 32]
+    assert deleted == ["e" * 32]
     run, rows = await drain(sessions, settings)
     assert seen == [2, 3, 4] and rows[0]["status"] == "error" and "restart" in rows[0]["error"] and rows[0]["workspace_id"] is None
     assert run["status"] == "done"
@@ -154,10 +154,10 @@ async def test_a_trials_copy_is_deleted_on_every_path(env, monkeypatch, outcome)
     monkeypatch.setattr(trials, "_run", body)
     await start(db, trial_count=1)
     trial = (await repo.trials_of(db, RUN))[0]
-    await repo.claim(db, trial["id"], "w" * 32, T0)
+    await repo.claim(db, trial["id"], "e" * 32, T0)
     await db.commit()
-    result = await trials.run(settings, sessions, {}, {**trial, "workspace_id": "w" * 32}, {}, None, "", None, None, None)
-    assert deleted == ["w" * 32] and (await repo.trials_of(db, RUN))[0]["workspace_id"] is None
+    result = await trials.run(settings, sessions, {}, {**trial, "workspace_id": "e" * 32}, {}, None, "", None, None, None)
+    assert deleted == ["e" * 32] and (await repo.trials_of(db, RUN))[0]["workspace_id"] is None
     assert result["status"] == {"passed": "passed", "trial_error": "error", "crash": "error"}[outcome]
     if outcome == "crash":
         assert "boom" not in result["error"]

@@ -36,6 +36,7 @@ from apps.agents.services.git_status import parse_porcelain
 from apps.agents.services.paths import check_agent_id, safe_relpath
 from apps.chat.services import approvals, turn_service
 from apps.credentials.repositories import credentials
+from apps.usage.services import pricing
 from core.config import Settings
 from core.errors import AppError
 from sandbox import processes
@@ -135,6 +136,14 @@ async def update_agent(db: AsyncSession, owner_id: str, agent_id: str, change: A
         if change.reviewer is not None and await credentials.get(db, change.reviewer.credential_id, owner_id) is None:
             raise AppError(422, "reviewer_invalid", "The reviewer's key is not one of your keys. Pick one from your keys.")
         fields["reviewer"] = change.reviewer.model_dump() if change.reviewer else None
+    if "gate" in change.model_fields_set:
+        if change.gate is not None:
+            found = await credentials.get(db, change.gate.credential_id, owner_id)
+            if found is None:
+                raise AppError(422, "gate_invalid", "The gate's key is not one of your keys. Pick one from your keys.")
+            if change.gate.max_cost_usd is not None and pricing.price_of(found[0].provider, change.gate.model) is None:
+                raise AppError(409, "price_unknown", f"Echo has no price for {change.gate.model}, so a budget in dollars cannot be kept. Give max_tokens instead.")
+        fields["gate"] = change.gate.model_dump() if change.gate else None
     if fields:
         await agents.update(db, agent_id, owner_id, fields)
         await db.commit()

@@ -28,6 +28,8 @@ check_runs = sa.Table(
     sa.Column("created_at", sa.DateTime(timezone=True)),
     sa.Column("started_at", sa.DateTime(timezone=True)),
     sa.Column("ended_at", sa.DateTime(timezone=True)),
+    sa.Column("trigger", sa.String),
+    sa.Column("proposal_id", sa.String),
 )
 
 check_trials = sa.Table(
@@ -57,7 +59,8 @@ FINISHED = ("passed", "failed", "error", "skipped")
 
 async def add(db: AsyncSession, run: dict, trials: list[dict]) -> None:
     await db.execute(check_runs.insert().values(**run))
-    await db.execute(check_trials.insert(), trials)
+    if trials:
+        await db.execute(check_trials.insert(), trials)
 
 
 async def list_for(db: AsyncSession, agent_id: str, limit: int) -> list[dict]:
@@ -82,6 +85,11 @@ async def trials_of(db: AsyncSession, run_id: str) -> list[dict]:
 
 async def active(db: AsyncSession, agent_id: str) -> bool:
     query = sa.select(check_runs.c.id).where(check_runs.c.agent_id == agent_id, check_runs.c.status.in_(ACTIVE))
+    return (await db.execute(query)).first() is not None
+
+
+async def has_model(db: AsyncSession, agent_id: str, model: str) -> bool:
+    query = sa.select(check_runs.c.id).where(check_runs.c.agent_id == agent_id, check_runs.c.model == model).limit(1)
     return (await db.execute(query)).first() is not None
 
 

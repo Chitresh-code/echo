@@ -169,6 +169,7 @@ def build_agent(
     retry: str | None = None,
     trial_of: str | None = None,
     learned: bool = True,
+    learned_owner: str | None = None,
 ) -> Agent:
     """`model_key` is `provider/model`, recorded so a later turn on another model can tell.
     `side_model` summarizes fetched pages, so that work does not run on the
@@ -183,7 +184,8 @@ def build_agent(
     `trial_of` the workspace it was copied from, whose notes load read only when `learned`. A trial
     keeps no session and has no remember tool, so it changes nothing outside its copy. Without
     `learned` it loads no notes and no user skills, which is the arm the learned items are measured
-    against."""
+    against. `learned_owner` is a gate trial's copy id, which owns a frozen copy of both scopes'
+    notes and the user's skills, so the change under test lands there and nowhere real."""
     root = f"{WORKSPACES_ROOT}/{workspace_id}"
     text = instructions(root, settings, name, job, needs_fixing)
     if retry:
@@ -192,21 +194,23 @@ def build_agent(
         text += f"\n\n{APPROVAL_RULE}"
     if section := mcp_section(mcp):
         text += f"\n\n{section}"
+    skills_owner = user_id
     if trial_of is None:
         stores = note_stores(settings, workspace_id, user_id, retry)
+    elif not learned:
+        stores, skills_owner = [], ""
     else:
-        stores = note_stores(settings, trial_of, user_id, None, read_only=True) if learned else []
-        if not learned:
-            user_id = ""
+        skills_owner = learned_owner or user_id
+        stores = note_stores(settings, learned_owner or trial_of, skills_owner, None, read_only=True)
     remembers = signals is not None and trial_of is None
     agent = create_harness(
         model=model,
-        sandbox=RunnerSandbox(workspace_id, settings.runner_socket, settings.command_timeout, protect_learned=True, user_id=user_id or None),
+        sandbox=RunnerSandbox(workspace_id, settings.runner_socket, settings.command_timeout, protect_learned=True, user_id=skills_owner or None),
         session={"id": chat_id, "dir": str(settings.data_dir / "sessions" / workspace_id)} if trial_of is None else False,
         memory={"stores": stores} if stores else False,
         # Paths in the jail; the skills plugin reads them through the sandbox. The user's own skills
         # come first because the plugin keeps the last skill of a name, so the workspace's wins.
-        skills=[*([USER_SKILLS_DIR] if user_id else []), f"{root}/.agent/skills"],
+        skills=[*([USER_SKILLS_DIR] if skills_owner else []), f"{root}/.agent/skills"],
         # The harness offers MCP clients to subagents by name, the same started connection.
         tools=[
             shell_tool(settings), process_tool(settings, workspace_id),

@@ -423,3 +423,23 @@ def test_a_subagents_work_is_streamed(monkeypatch, fake_runner):
     # The subagent ran in the agent's own workspace, with Echo's rules added to its role prompt.
     assert any(r["command"] == "ls | wc -l" and r["workspace_id"] == WS for r in fake_runner.requests)
     assert model.child_prompts and all("# Untrusted content" in p and f"/data/workspaces/{WS}" in p for p in model.child_prompts)
+
+
+def test_a_turn_starts_the_new_model_trigger_only_with_it_on(monkeypatch, client, user, fake_runner):
+    from apps.learning.services import gate
+
+    seen = []
+
+    async def on_model(settings, sessions, agent, user_id, credential_id, model, effort):
+        seen.append((agent.id, user_id, credential_id, model, effort))
+
+    monkeypatch.setattr(gate, "on_model", on_model)
+    use_model(monkeypatch, ScriptedModel([[("text", "Hi.")], [("text", "Hi.")]]))
+    fake_runner.lines = [DONE]
+    own(client, user, WS)
+    key_id = add_key(client, user)
+    assert parse(client.post(TURNS, json=turn("hi", key_id)).text)[-1][0] == "done" and seen == []
+    gate_setting = {"credential_id": key_id, "model": "claude-haiku-4-5", "max_cost_usd": 0.2, "on_new_model": True}
+    assert client.patch(f"/api/agents/{WS}", json={"gate": gate_setting}).status_code == 200
+    assert parse(client.post(TURNS, json=turn("again", key_id, effort="low")).text)[-1][0] == "done"
+    assert seen == [(WS, user, key_id, "claude-sonnet-5-5", "low")]

@@ -23,7 +23,7 @@ def test_startup_migrates_a_fresh_database_and_again_is_a_no_op(app, fake_runner
         pass
     with sqlite3.connect(path) as conn:
         assert conn.execute("select count(*) from users").fetchone() == (1,)
-        assert conn.execute("select version_num from alembic_version").fetchone() == ("0012",)
+        assert conn.execute("select version_num from alembic_version").fetchone() == ("0013",)
 
 
 def test_requests_get_a_session_with_foreign_keys_on(app, fake_runner):
@@ -106,3 +106,28 @@ def test_held_back_migration_downgrades_and_upgrades_again(app, fake_runner):
     assert "held_back" not in columns() and "overlapped" in columns()
     command.upgrade(config, "head")
     assert "held_back" in columns()
+
+
+def test_promotion_gate_migration_keeps_runs_as_manual(app, fake_runner):
+    from alembic import command
+    from alembic.config import Config
+
+    from core.db import BACKEND_DIR
+
+    path = db_path(get_settings().data_dir)
+    with TestClient(app):
+        pass
+    config = Config(BACKEND_DIR / "alembic.ini")
+    config.set_main_option("sqlalchemy.url", f"sqlite:///{path}")
+    command.downgrade(config, "0012")
+    with sqlite3.connect(path) as conn:
+        conn.execute("insert into users values ('u', 't', 'o', null, null, '2026-01-01', '2026-01-01')")
+        conn.execute("insert into agents (id, owner_id, name, job, created_at) values ('a', 'u', 'n', '', '2026-01-01')")
+        conn.execute(
+            "insert into check_runs (id, agent_id, user_id, credential_id, model, status, tokens, check_versions, mcp_confirmed, created_at)"
+            " values ('r', 'a', 'u', 'c', 'm', 'done', '{}', '{}', '[]', '2026-01-01')"
+        )
+    command.upgrade(config, "head")
+    with sqlite3.connect(path) as conn:
+        assert conn.execute("select trigger, proposal_id from check_runs").fetchall() == [("manual", None)]
+        assert conn.execute("select gate from agents").fetchall() == [(None,)]

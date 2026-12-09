@@ -17,6 +17,7 @@ from apps.usage.services.meter import Meter
 from apps.agents.repositories import agents
 from apps.agents.routers.agent_router import CurrentUser, Db, OwnedAgent
 from apps.agents.services import knowledge_service
+from apps.learning.services import gate as gates
 from apps.mcp.services import connect, mcp_service
 from core.auth import current_user
 from core.config import get_settings
@@ -167,6 +168,8 @@ async def send_turn(agent_id: OwnedAgent, chat_id: str, body: TurnRequest, user:
         agent.name = name
         side_tasks.append(_title_task(request, agent_id, user.id, name, side_model, body.prompt))
         await session.commit()
+    if agent.gate is not None and agent.gate.on_new_model:
+        side_tasks.append(_new_model_task(request, agent, user.id, credential.id, body.model, body.effort))
     try:
         turn = turn_service.start_turn(
             request.app.state.chat_writer,
@@ -207,6 +210,14 @@ def _chat_title(prompt: str) -> str:
     # The start of the first message, as a new workspace is first named; no model call.
     title = titles.provisional(prompt)
     return "New chat" if title == DEFAULT_NAME else title
+
+
+def _new_model_task(request: Request, agent, user_id: str, credential_id: str, model: str, effort: str | None) -> turn_service.SideTask:
+    async def work() -> None:
+        # Its own sessions: the request's closes once the stream starts.
+        await gates.on_model(get_settings(), async_sessionmaker(request.app.state.db_engine), agent, user_id, credential_id, model, effort)
+
+    return work
 
 
 def _title_task(request: Request, agent_id: str, user_id: str, provisional: str, side_model, prompt: str) -> turn_service.SideTask:

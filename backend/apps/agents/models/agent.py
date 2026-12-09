@@ -1,6 +1,6 @@
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints, model_validator
 from strands_harness.types.agent import Effort
 
 from core.db import UtcDateTime
@@ -22,6 +22,29 @@ class Reviewer(BaseModel):
     effort: Effort = "high"
 
 
+class Gate(BaseModel):
+    """The key, model and budget that check a learned skill, AGENTS.md rule or user-wide change
+    before it goes live: every saved check runs 3 times with the change and 3 times without."""
+
+    # One of your keys from GET /api/credentials, and a model it can use.
+    credential_id: str = Field(min_length=1, max_length=64)
+    model: str = Field(min_length=1, max_length=200, pattern=r"^\S+$")
+    effort: Effort = "auto"
+    # The budget of each gate run, as for a check run: dollars for a model with a known price, else tokens. Exactly one is given.
+    max_cost_usd: float | None = Field(None, ge=0.01, le=100)
+    max_tokens: int | None = Field(None, ge=10_000, le=100_000_000)
+    # The workspace's MCP servers that gate trials may call unattended; others are left out of them.
+    mcp_confirmed: list[Annotated[str, Field(max_length=200)]] = Field(default_factory=list, max_length=100)
+    # The first turn on a model the workspace's checks never ran on starts one check run on it.
+    on_new_model: bool = False
+
+    @model_validator(mode="after")
+    def _one_budget(self):
+        if (self.max_cost_usd is None) == (self.max_tokens is None):
+            raise ValueError("give exactly one budget: max_cost_usd or max_tokens")
+        return self
+
+
 class Agent(BaseModel):
     id: str
     name: str
@@ -35,6 +58,8 @@ class Agent(BaseModel):
     reviewer: Reviewer | None = None
     # Note proposals from chats that read nothing from outside the workspace are accepted without asking.
     auto_accept_notes: bool = False
+    # Null: learned skills, AGENTS.md rules and user-wide changes go live when accepted, marked ungated.
+    gate: Gate | None = None
 
 
 # Plain text, shown as text: trimmed so a name of only spaces is refused.
@@ -60,6 +85,8 @@ class AgentUpdate(BaseModel):
     # Send null to go back to the chat's own model.
     reviewer: Reviewer | None = None
     auto_accept_notes: bool | None = None
+    # Send null to turn the gate off.
+    gate: Gate | None = None
 
 
 class TreeEntry(BaseModel):
