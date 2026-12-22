@@ -366,6 +366,7 @@ function WorkspacePage({ agentId, chatId }: { agentId: string; chatId: string | 
             agent={agent}
             onAgent={saved}
             chatId={shown.id}
+            updatedAt={chat?.updated_at}
             initial={shown.key === 0 ? initial : undefined}
             onChatId={adopted}
             onMissing={chatGone}

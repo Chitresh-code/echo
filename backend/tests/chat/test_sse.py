@@ -52,6 +52,8 @@ def test_a_finished_skills_call_names_the_skill():
 def test_detail_takes_the_most_telling_input():
     assert detail({"path": "a.py", "command": "ls"}) == "ls"
     assert detail({"url": "https://x"}) == "https://x"
+    assert detail({"path": f"/data/workspaces/{'a1' * 16}/notes/todo.md"}) == "notes/todo.md"
+    assert detail({"path": "/data/workspaces/other"}) == "/data/workspaces/other"
     assert detail({"command": "x" * 500}) == "x" * 200
     assert detail({"command": 3, "content": "secret"}) == ""
     assert detail("not json") == "" and detail(None) == ""

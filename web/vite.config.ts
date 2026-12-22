@@ -10,6 +10,7 @@ export default defineConfig({
     strictPort: true,
     proxy: { '/api': { target: 'http://localhost:8000', ws: true }, '/docs': 'http://localhost:8000' },
   },
-  build: { outDir: 'dist', chunkSizeWarningLimit: 6000 },
+  // Nothing inlined: the page policy refuses fonts from data: addresses.
+  build: { outDir: 'dist', assetsInlineLimit: 0, chunkSizeWarningLimit: 6000 },
   test: { environment: 'jsdom' },
 })

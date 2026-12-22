@@ -157,6 +157,8 @@ type Props = {
   onAgent: (agent: Agent) => void
   /** The chat to open, or null for a new one. */
   chatId: string | null
+  /** When the chat was last used, as the sidebar knows it: it moves when another tab sends a message here. */
+  updatedAt?: string
   /** A message to send as soon as the models are known, once: the one typed on the home page. */
   initial?: string
   /** A new chat got its id: its first turn has started. */
@@ -184,12 +186,14 @@ const wait = (ms: number, signal: AbortSignal) =>
     signal.addEventListener('abort', () => (clearTimeout(timer), done()), { once: true })
   })
 
-export function Chat({ agentId, agent, onAgent, chatId: openedId, initial, onChatId, onMissing, onTurnStart, onTurnDone, onTitle, onLoaded, onOpen, mcp }: Props) {
+export function Chat({ agentId, agent, onAgent, chatId: openedId, updatedAt, initial, onChatId, onMissing, onTurnStart, onTurnDone, onTitle, onLoaded, onOpen, mcp }: Props) {
   const [messages, setMessages] = useState<Message[]>([])
   const [loading, setLoading] = useState<'loading' | string | null>(openedId ? 'loading' : null)
   const [more, setMore] = useState(false)
   const [loadingEarlier, setLoadingEarlier] = useState(false)
   const [running, setRunning] = useState(false)
+  const runningNow = useRef(running)
+  runningNow.current = running
   const [startedAt, setStartedAt] = useState(0)
   const [reconnecting, setReconnecting] = useState(false)
   const [notice, setNotice] = useState('')
@@ -222,8 +226,8 @@ export function Chat({ agentId, agent, onAgent, chatId: openedId, initial, onCha
       firstTurnId.current = chat.turns[0]?.id ?? null
       setLoading(null)
       const last = chat.turns.at(-1)
+      turnId.current = last?.id ?? null
       if (last?.status === 'running') {
-        turnId.current = last.id
         void follow(null, Date.parse(last.started_at))
       }
     } catch (e) {
@@ -240,6 +244,36 @@ export function Chat({ agentId, agent, onAgent, chatId: openedId, initial, onCha
     return () => controller.abort()
     // Opened once per chat; the page gives each chat its own Chat.
   }, [])
+
+  /** Adds the turns another tab started here since this one last looked, and follows one still running. */
+  async function catchUp(signal: AbortSignal) {
+    try {
+      const chat = await api<ChatDetail>(chatUrl(agentId, chatId.current!), { signal })
+      const last = chat.turns.at(-1)
+      // This tab may have started a turn while it asked: that one is on screen already.
+      if (!last || last.id === turnId.current || runningNow.current) return
+      const known = chat.turns.findIndex((t) => t.id === turnId.current)
+      const missed = fromTurns(chat.turns.slice(known + 1))
+      if (known < 0) {
+        setMore(chat.more)
+        firstTurnId.current = chat.turns[0].id
+      }
+      setMessages((all) => (known < 0 ? missed : [...all, ...missed]))
+      turnId.current = last.id
+      if (last.status === 'running') void follow(null, Date.parse(last.started_at))
+      else onTurnDone()
+    } catch (e) {
+      if (!signal.aborted) setNotice(`Newer messages in this chat did not load. ${errorText(e)}`)
+    }
+  }
+
+  const lastUsed = useRef(updatedAt)
+  useEffect(() => {
+    const before = lastUsed.current
+    lastUsed.current = updatedAt
+    // A turn of this tab moves it too, and is being followed here already.
+    if (before && updatedAt && before !== updatedAt && !running && !loading && chatId.current) void catchUp(alive.current.signal)
+  }, [updatedAt])
 
   async function earlier() {
     if (!chatId.current || !firstTurnId.current) return

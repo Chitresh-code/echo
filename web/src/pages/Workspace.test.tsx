@@ -280,6 +280,27 @@ test('leaving does not stop the turn, and coming back follows it', async () => {
   expect(byLabel('Send')).toBeTruthy()
 })
 
+test('a message sent from another tab shows here, and its turn is followed', async () => {
+  const row = { agent_id: 'w9', id: 'c1', title: 'Report', created_at: '2026-11-27T00:00:00Z', updated_at: '2026-11-27T00:00:00Z', running: false, waiting: false }
+  listed = [row]
+  const first = storedChat('done', [{ event: 'text', data: { text: 'First answer' } }])
+  stored = first
+  await open('/w/w9/c/c1')
+  const [turn] = first.turns
+  stored = { ...first, turns: [turn, { ...turn, id: 't2', prompt: 'sent elsewhere', status: 'running', events: [] }] }
+  listed = [{ ...row, updated_at: '2026-11-27T01:00:00Z', running: true }]
+  await act(async () => void document.dispatchEvent(new Event('visibilitychange')))
+  await settle()
+  expect(chatText()).toContain('sent elsewhere')
+  expect(chatText()?.split('First answer')).toHaveLength(2)
+  expect(turns.at(-1)!.url).toBe('/api/agents/w9/chats/c1/turns/t2/events')
+  turns.at(-1)!.send('text', { text: 'Second answer' })
+  turns.at(-1)!.send('done', { stopReason: 'end_turn', usage })
+  await settle()
+  expect(chatText()).toContain('Second answer')
+  expect(byLabel('Send')).toBeTruthy()
+})
+
 test('a dropped stream reconnects and picks the turn up again', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true })
   try {

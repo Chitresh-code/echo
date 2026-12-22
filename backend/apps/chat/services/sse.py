@@ -2,7 +2,10 @@
 with recorded events. Only what the UI shows is sent; agent internals never leave the server."""
 
 import json
+import re
 from typing import TYPE_CHECKING
+
+from sandbox.runner_sandbox import WORKSPACES_ROOT
 
 if TYPE_CHECKING:
     from apps.usage.services.meter import Meter
@@ -55,6 +58,8 @@ def to_sse(event: dict, seen_tools: set[str]) -> str | None:
 
 # The input keys that say what a call acted on, most telling first.
 DETAIL_KEYS = ("command", "path", "url", "task", "skill_name", "pattern", "name", "note")
+# Where every workspace lives: the start of a full path, which tells the user nothing.
+_ROOT = re.compile(rf"^{WORKSPACES_ROOT}/[0-9a-f]{{32}}/(?=.)")
 
 
 def detail(tool_input) -> str:
@@ -63,7 +68,7 @@ def detail(tool_input) -> str:
     if isinstance(tool_input, dict):
         for key in DETAIL_KEYS:
             if isinstance(value := tool_input.get(key), str) and value:
-                return value[:200]
+                return _ROOT.sub("", value)[:200]
     return ""
 
 

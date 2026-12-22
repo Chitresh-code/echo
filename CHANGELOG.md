@@ -8,6 +8,13 @@ Every change adds a line under the current version heading (the newest one, mark
 
 Until the first public release the major version stays 0. Each feature gets its own minor version (0.6.0, 0.7.0), and a fix shipped on its own between features gets the next patch version (0.6.1). When a version is finished, replace "in progress" with the date, set `version` in `backend/pyproject.toml` and `web/package.json` to it, and open the next heading above it marked "in progress" when work on the next one starts.
 
+## 0.26.1 (2026-12-22)
+
+### Fixed
+- A chat open in two tabs shows a message sent from the other one, and follows its reply. It showed only after a reload.
+- A reply's steps name files by their path in the workspace, not by their full path in the sandbox. Replies from before this keep the full path.
+- Code text in Vietnamese and some Cyrillic letters uses its own font again. The page's security policy refused the font files that the build had put inside the stylesheet.
+
 ## 0.26.0 (2026-12-22)
 
 ### Added
