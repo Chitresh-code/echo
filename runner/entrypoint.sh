@@ -3,6 +3,10 @@
 # container, so jails are never on the network without the firewall.
 set -eu
 
+# A stopped container keeps its files but not its namespaces, so a restart finds leftovers here that
+# no jail can enter. The runner makes a workspace's namespace only when its file is missing.
+rm -f /run/netns/*
+
 if [ "${RUNNER_JAIL_NETWORK:-1}" = "1" ]; then
   # Each workspace's jails run in its own network namespace (app/net.py), joined to this container
   # by a veth named ew<n> in 10.89.0.0/16. Their traffic is forwarded and NATed here, so the rules

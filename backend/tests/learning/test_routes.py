@@ -1,11 +1,14 @@
+import asyncio
 from datetime import UTC, datetime
 
 import pytest
 
 from apps.chat.repositories import chats
+from apps.chat.services import turn_service
 from apps.learning.repositories import learning
 from apps.learning.services import proposals
 from tests.helpers.accounts import _run, add_key, own, sign_in_as
+from tests.helpers.turns import busy
 
 WS = "0123456789abcdef" * 2
 CHAT = "c" * 32
@@ -97,6 +100,26 @@ def test_review_now(client, ws):
     r = client.post(api(f"/chats/{CHAT}/review"))
     assert r.status_code == 202 and r.json()["data"]["status"] == "due"
     assert len(client.get(api(f"/reviews?chat_id={CHAT}")).json()["data"]["reviews"]) == 2
+
+
+def test_a_review_is_refused_while_a_reply_runs(client, ws):
+    with busy(WS, CHAT):
+        r = client.post(api(f"/chats/{CHAT}/review"))
+    assert r.status_code == 409 and r.json()["error"]["code"] == "chat_busy"
+
+
+async def test_a_review_waits_for_an_ended_turn_to_be_stored(monkeypatch):
+    with busy(WS, CHAT) as turn:
+        turn.status = "done"
+        waiting = asyncio.create_task(turn_service.stored(WS, CHAT))
+        await asyncio.sleep(0.1)
+        assert not waiting.done()
+        turn_service._live.pop(turn.id)
+        assert await waiting is True
+    with busy(WS, CHAT) as turn:
+        turn.status = "done"
+        monkeypatch.setattr(turn_service, "STORED_WAIT_SECONDS", 0)
+        assert await turn_service.stored(WS, CHAT) is False
 
 
 def test_another_users_workspace_is_not_found(client, ws):

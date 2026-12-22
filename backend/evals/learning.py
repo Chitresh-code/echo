@@ -66,6 +66,8 @@ def _trial(client, scenario, trial, credential, model, judge_model, effort, resu
             elif run.turn(client, ws, chat, step, credential, model, effort, result) is None:
                 return
         if review:
+            # The stream ends just before the turn is stored as finished; a review asked for in between leaves that turn out.
+            run.signals(client, ws, *result["turns"][-1])
             review_and_accept(client, ws, chat, result)
     learned = learned_material(before, snapshot(client, ws))
     result["learned_bytes"] = len(learned.encode())

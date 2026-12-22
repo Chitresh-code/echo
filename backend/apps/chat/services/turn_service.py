@@ -51,6 +51,8 @@ MAX_EVENT_BYTES = 2_000_000
 ENDING_EVENTS = {"done", "error", "stopped"}
 # Not part of the chat: the workspace's new name, which the sidebar shows.
 UNSTORED_EVENTS = {"title"}
+# How long a request waits for an ended turn to be stored: usually milliseconds, longer while side work or a busy database holds it.
+STORED_WAIT_SECONDS = 10
 # How often a running turn's new events are handed to the writer.
 FLUSH_SECONDS = 1.0
 FLUSH_EVENTS = 50
@@ -154,6 +156,17 @@ def is_busy(chat_key: str) -> bool:
 def agent_busy(agent_id: str) -> bool:
     """Whether any chat of the agent has a turn in progress, or one whose record is still being stored."""
     return any(t.agent_id == agent_id for t in _live.values())
+
+
+async def stored(agent_id: str, chat_id: str) -> bool:
+    """Waits for a turn of the chat that has ended to be stored, so a read of the database sees it.
+    False when one is still running, or was not stored in STORED_WAIT_SECONDS."""
+    deadline = asyncio.get_running_loop().time() + STORED_WAIT_SECONDS
+    while turns := live_in(agent_id, chat_id):
+        if any(t.running for t in turns) or asyncio.get_running_loop().time() >= deadline:
+            return False
+        await asyncio.sleep(0.05)
+    return True
 
 
 def can_start(user_id: str, limit: int) -> bool:

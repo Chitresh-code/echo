@@ -6,7 +6,7 @@ With networking on, the namespace gets a veth pair to the sandbox container: `ew
 address, where the entrypoint's dnsmasq answers. The entrypoint's firewall applies to everything
 forwarded from `ew+`. With networking off the namespace has loopback only.
 
-Namespaces live in /run/netns, which a container restart empties, so they are made on first use
+Namespaces live in /run/netns, which the entrypoint empties at every start, so they are made on first use
 and remade after a restart. The index n is kept on disk so a workspace keeps its addresses."""
 
 import asyncio

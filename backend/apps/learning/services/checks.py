@@ -203,8 +203,12 @@ def check_draft(draft: DraftCheck, turns: list[dict], from_n: int, found: set[st
         raise ValueError("its quote is not in any of the user's messages")
     earlier = [t["n"] for t in turns if t["n"] < from_n]
     allowed = {t["n"] for t in turns if t["n"] >= from_n} | ({max(earlier)} if earlier else set())
-    turn = next((t for t in turns if t["n"] == draft.turn), None)
-    if turn is None or draft.turn not in allowed:
+    at = next((i for i, t in enumerate(turns) if t["n"] == draft.turn), None)
+    # Reviewers often name the message that corrects. Replaying it would give the agent the answer, so the check is of the turn before it.
+    if at and folded(quote) in folded(turns[at]["prompt"] or ""):
+        at -= 1
+    turn = turns[at] if at is not None else None
+    if turn is None or turn["n"] not in allowed:
         raise ValueError("it names a turn that is not under review")
     if not (turn["signals"] or {}).get("tree_start"):
         raise ValueError("the turn's starting state was not recorded")
@@ -218,7 +222,7 @@ def check_draft(draft: DraftCheck, turns: list[dict], from_n: int, found: set[st
     except ValidationError as error:
         raise ValueError(f"a grader is not valid: {error.errors()[0]['msg']}") from None
     return {
-        "turn_n": draft.turn, "title": title, "prompt": turn["prompt"], "expected": expected, "setup": setup or None,
+        "turn_n": turn["n"], "title": title, "prompt": turn["prompt"], "expected": expected, "setup": setup or None,
         "graders": [g.model_dump() for g in graders], "tree": turn["signals"]["tree_start"], "quote": quote,
     }
 

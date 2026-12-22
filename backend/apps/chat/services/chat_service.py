@@ -70,7 +70,7 @@ async def chat_detail(db: AsyncSession, agent_id: str, chat_id: str, before: str
     if before is None:
         # Live turns are the newest, and memory holds more of them than the database yet does.
         by_id = {t.id: t for t in live}
-        turns = [by_id.pop(t["id"]).stored() if t["id"] in by_id else t for t in turns]
+        turns = [{**by_id.pop(t["id"]).stored(), "n": t["n"]} if t["id"] in by_id else t for t in turns]
         turns += [t.stored() for t in by_id.values()]
     return ChatDetail(**row, running=any(t.running for t in live), turns=[StoredTurn(**t) for t in turns], more=more)
 

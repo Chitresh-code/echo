@@ -69,7 +69,7 @@ Graders = Annotated[list[Grader], Field(min_length=1, max_length=GRADERS_MAX)]
 class DraftCheck(BaseModel):
     """A check the reviewer drafts from a turn the user corrected."""
 
-    turn: int = Field(description="The number of the turn that was corrected, as shown in the chat (## Turn <n>).")
+    turn: int = Field(description="The number of the turn whose work was corrected, as shown in the chat (## Turn <n>): the one before the message that corrects it.")
     title: str = Field(description="A short name for the check, at most 80 characters.")
     expected: str = Field(description="What a correct result looks like, in the user's terms, at most 2000 characters.")
     setup: str = Field("", description="A command to run before the task, such as installing dependencies. Usually empty.")

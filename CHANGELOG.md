@@ -8,10 +8,21 @@ Every change adds a line under the current version heading (the newest one, mark
 
 Until the first public release the major version stays 0. Each feature gets its own minor version (0.6.0, 0.7.0), and a fix shipped on its own between features gets the next patch version (0.6.1). When a version is finished, replace "in progress" with the date, set `version` in `backend/pyproject.toml` and `web/package.json` to it, and open the next heading above it marked "in progress" when work on the next one starts.
 
-## 0.25.0 (in progress)
+## 0.25.0 (2026-12-22)
 
 ### Added
 - Held or missed: every change kept from a proposal (an add, update or merge) is watched after it goes live. When a later review finds you correcting the agent about the very thing the change was meant to fix, it marks the change missed, quoting your words; the miss is kept only if your words are in a turn under review that started after the change went live. A change goes held once 5 later turns of the workspace, in at least 2 chats, were reviewed with no miss. Outcomes never change once set; fixing a missed change makes a new ledger entry that is watched again. Reviews see the changes kept earlier (up to 20) and a missed one with your words, and propose updating or retiring it rather than adding another item. Ledger entries carry `outcome`, and `GET /ledger?outcome=` takes `watching`, `missed` or `held`. Run migration `0014`, which adds the ledger's `outcome` column; existing entries start as watched.
+
+### Changed
+- The reviewer is asked for proposals, checks and misses each time, told to name a miss even when it also updates the item, to draft a check when code can grade the correction, and to leave the one-off part of a message out of what is kept.
+
+### Fixed
+- A drafted check that names the message with your correction is made from the turn before it, the one you corrected, so replaying it no longer gives the agent the answer.
+- `POST /chats/{chat_id}/review` right after a reply no longer leaves that reply out: it waits for the reply to be saved, and answers 409 `chat_busy` while one is still running.
+- Stored turns carry their number `n`, which making a check by hand (`turn_n`) needs and nothing returned.
+- Workspaces work again after the sandbox container is stopped and started, or restarted by Docker or a reboot. Leftover network namespace files made every command in an existing workspace fail until the container was recreated. Rebuild the runner image.
+- The learning eval waits until a teaching chat's last turn is stored before asking for its review. It could ask too early, and the review then left out the user's correction and was skipped.
+- The jail test for read-only user skills no longer fails on its own missing line break.
 
 ## 0.24.0 (2026-12-09)
 

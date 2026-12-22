@@ -68,6 +68,8 @@ def test_a_draft_must_rest_on_a_correction_of_a_turn_under_review():
     chat = turns((5, "add lodash", TREE), (6, "no, use pnpm in this repo", TREE))
     row = checks.check_draft(draft(), chat, 6, {"follow_up"})
     assert row["prompt"] == "add lodash" and row["tree"] == TREE and row["turn_n"] == 5
+    # Naming the message that corrects would replay the answer.
+    assert checks.check_draft(draft(turn=6), chat, 6, {"follow_up"})["turn_n"] == 5
     with pytest.raises(ValueError, match="correction"):
         checks.check_draft(draft(), chat, 6, {"repeat"})
     with pytest.raises(ValueError, match="quote"):

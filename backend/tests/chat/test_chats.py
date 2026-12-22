@@ -53,6 +53,7 @@ def test_a_chat_is_stored_and_read_back_after_a_restart(monkeypatch, fake_runner
         assert [(c["id"], c["title"], c["running"]) for c in listed["chats"]] == [(CHAT, "say hi", False)] and not listed["more"]
         chat = data(client.get(f"{BASE}/{CHAT}"))
         [stored] = chat["turns"]
+        assert isinstance(stored["n"], int)
         assert stored["id"] == turn_id and stored["prompt"] == "say hi" and stored["status"] == "done" and stored["model"] == "anthropic/claude-sonnet-5-5"
         assert stored["usage"] == streamed[-1][1]["usage"]
         # Text runs are joined, so the stored events read as the same chat with fewer events.

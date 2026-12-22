@@ -43,6 +43,8 @@ class TurnEvent(BaseModel):
 
 class StoredTurn(BaseModel):
     id: str
+    # The turn's number, which a check names it by; null for a moment while a new turn is not stored yet.
+    n: int | None = None
     prompt: str
     # provider/model, or null for a turn imported from before chats were stored.
     model: str | None

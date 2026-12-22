@@ -5,6 +5,7 @@ from fastapi import APIRouter, Depends, Query, Response
 
 from apps.agents.routers.agent_router import CurrentUser, Db, OwnedAgent
 from apps.chat.repositories import chats
+from apps.chat.services import turn_service
 from apps.credentials.models.credential import Deleted
 from apps.learning.models.learning import AcceptBody, Budget, MoveBody, Ledger, LedgerEntry, Policy, Proposal, ProposalDetail, Proposals, RejectBody, Review, Reviews
 from apps.learning.repositories import learning
@@ -78,6 +79,9 @@ async def list_reviews(agent_id: OwnedAgent, session: Db, chat_id: str | None = 
 
 @router.post("/chats/{chat_id}/review", status_code=202, summary="Review a chat now instead of when it goes quiet")
 async def review_chat(agent_id: OwnedAgent, chat_id: str, session: Db) -> Review:
+    # A turn is stored just after its stream ends; reviewing before that would leave the newest message out.
+    if not await turn_service.stored(agent_id, chat_id):
+        raise AppError(409, "chat_busy", "This chat's last reply is still running or being saved. Ask for the review again once it has finished.")
     if await chats.get(session, agent_id, chat_id) is None:
         raise AppError(404, "chat_not_found", "This workspace has no chat with this id.")
     review = await learning.review_now(session, agent_id, chat_id, datetime.now(UTC))
