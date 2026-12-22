@@ -39,6 +39,18 @@ async def rows_for(db: AsyncSession, user_id: str, start: datetime, end: datetim
     return [dict(r) for r in (await db.execute(query)).mappings()]
 
 
+async def chat_totals(db: AsyncSession, user_id: str, agent_id: str, chat_id: str) -> dict:
+    """What the chat's turns used, without reviews of it; zeros when nothing was counted."""
+    total = lambda column: sa.func.coalesce(sa.func.sum(column), 0)
+    tokens = usage.c.input_tokens + usage.c.output_tokens + usage.c.cache_read_tokens + usage.c.cache_write_tokens
+    query = sa.select(
+        *(total(usage.c[name]).label(name) for name in ("cost_micros", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")),
+        sa.func.count(sa.distinct(usage.c.turn_id)).label("turns"),
+        total(sa.case((usage.c.cost_micros.is_(None), tokens), else_=0)).label("unpriced_tokens"),
+    ).where(usage.c.user_id == user_id, usage.c.agent_id == agent_id, usage.c.chat_id == chat_id, usage.c.kind == "turn")
+    return dict((await db.execute(query)).mappings().one())
+
+
 async def first_at(db: AsyncSession, user_id: str) -> datetime | None:
     """When the user's usage was first counted."""
     return (await db.execute(sa.select(sa.func.min(usage.c.at)).where(usage.c.user_id == user_id))).scalar()

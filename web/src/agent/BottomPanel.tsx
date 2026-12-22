@@ -12,7 +12,7 @@ const Terminal = lazy(() => import('./Terminal').then((m) => ({ default: m.Termi
 const HEIGHT = 'echo.terminal.height'
 const MIN_HEIGHT = 120
 const DEFAULT_HEIGHT = 260
-// Leaves the editor at least this much of the panel.
+// Leaves what is above it at least this much.
 const EDITOR_MIN = 160
 
 type Shell = { id: string; started_at: number }
@@ -22,13 +22,17 @@ type Props = {
   onClose: () => void
   /** Extra tabs after the shells (Processes), as [key, label, body]. */
   extra?: { key: string; label: string; body: ReactNode }[]
+  /** The whole screen, on a phone, rather than a strip with a height of its own. */
+  full?: boolean
+  /** Where the page puts it. */
+  sx?: object
 }
 
 const clamp = (h: number, room: number) => Math.round(Math.max(MIN_HEIGHT, Math.min(h, room - EDITOR_MIN)))
 
-/** Shells under the editor, as VS Code's panel. Shells live on the server, so the list comes from
+/** Shells under the chat or the open panel, as VS Code's. Shells live on the server, so the list comes from
  * it each time the panel opens: a reload or a second tab finds the same ones. */
-export function BottomPanel({ agentId, open, onClose, extra = [] }: Props) {
+export function BottomPanel({ agentId, open, onClose, extra = [], full: whole = false, sx }: Props) {
   const [shells, setShells] = useState<Shell[] | null>(null)
   const [tab, setTab] = useState<string | null>(null)
   const [error, setError] = useState('')
@@ -123,10 +127,10 @@ export function BottomPanel({ agentId, open, onClose, extra = [] }: Props) {
     '&:hover': { color: 'text.primary' }, '&:focus-visible': { outline: '2px solid', outlineColor: 'primary.main', outlineOffset: -2 },
   })
   return (
-    <Box ref={root} component="section" aria-label="Terminal panel" sx={{ display: open ? 'flex' : 'none', flexDirection: 'column', height, flexShrink: 0, borderTop: 1, borderColor: 'divider', bgcolor: 'background.default', position: 'relative' }}>
-      <Box role="separator" aria-orientation="horizontal" aria-label="Resize the terminal panel" aria-valuemin={MIN_HEIGHT} aria-valuenow={height} tabIndex={0}
+    <Box ref={root} component="section" aria-label="Terminal panel" sx={{ display: open ? 'flex' : 'none', flexDirection: 'column', height: whole ? '100%' : height, maxHeight: '100%', minWidth: 0, boxSizing: 'border-box', borderTop: 1, borderColor: 'divider', bgcolor: 'background.default', position: 'relative', ...sx }}>
+      {!whole && <Box role="separator" aria-orientation="horizontal" aria-label="Resize the terminal panel" aria-valuemin={MIN_HEIGHT} aria-valuenow={height} tabIndex={0}
         onPointerDown={resize} onKeyDown={resizeByKey}
-        sx={{ position: 'absolute', top: -3, left: 0, right: 0, height: 6, cursor: 'row-resize', zIndex: 1, '&:hover, &:focus-visible': { bgcolor: 'primary.main', outline: 'none' } }} />
+        sx={{ position: 'absolute', top: -3, left: 0, right: 0, height: 6, cursor: 'row-resize', zIndex: 1, '&:hover, &:focus-visible': { bgcolor: 'primary.main', outline: 'none' } }} />}
       <Box role="tablist" aria-label="Terminals" sx={{ display: 'flex', alignItems: 'center', borderBottom: 1, borderColor: 'divider', bgcolor: 'background.paper', overflowX: 'auto', flexShrink: 0 }}>
         {(shells ?? []).map((s, i) => (
           <Box key={s.id} role="tab" tabIndex={0} aria-selected={tab === s.id} onClick={() => setTab(s.id)}
@@ -161,7 +165,7 @@ export function BottomPanel({ agentId, open, onClose, extra = [] }: Props) {
       <Box role="tabpanel" sx={{ flexGrow: 1, minHeight: 0 }}>
         {shells === null && !error && <Box sx={{ display: 'grid', placeItems: 'center', height: '100%' }}><CircularProgress size={18} aria-label="Loading terminals" /></Box>}
         {shells?.length === 0 && !busy && !extra.some((x) => x.key === tab) && (
-          <Typography color="text.secondary" sx={{ px: 2, py: 1.5, fontSize: 13 }}>No terminal is open. Use + to open one.</Typography>
+          <Typography color="textSecondary" sx={{ px: 2, py: 1.5, fontSize: 13 }}>No terminal is open. Use + to open one.</Typography>
         )}
         <Suspense fallback={<Box sx={{ display: 'grid', placeItems: 'center', height: '100%' }}><CircularProgress size={18} aria-label="Loading the terminal" /></Box>}>
           {(shells ?? []).map((s) => (

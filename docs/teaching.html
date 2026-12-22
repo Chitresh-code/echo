@@ -86,10 +86,10 @@
       <p>If <code>.agent</code> or <code>.agent/skills</code> is a link to another folder, Echo cannot protect it, so the agent's commands are refused with a message saying so. Replace the link with a real folder to go on.</p>
 
       <h2 id="see-what-it-knows">See what it knows</h2>
-      <p>The <b>Skills</b> tab in the workspace's files panel lists every skill with its name and when the agent uses it. Click one to open its <code>SKILL.md</code> in the editor, where you can change it like any file. The agent picks up your edit on its next message.</p>
+      <p>The <b>Learned</b> panel, opened from the right edge of a chat, lists the workspace's notes and below them its skills, each with its name and when the agent uses it. Click a skill to open its <code>SKILL.md</code> in the Files panel, where you can change it like any file. The agent picks up your edit on its next message.</p>
       <figure>
         <div class="mock" aria-hidden="true">
-          <div class="tabs"><span>Files</span><span class="on">Skills</span><span>Notes</span></div>
+          <div class="mock-bar"><b>Skills</b></div>
           <ul class="rows">
             <li><b>release-notes</b><small>Update CHANGELOG.md from merged work. Use when asked for release notes.</small></li>
             <li><b>version-bump</b><svg class="mark warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg><small>Set the version in every package file before a release.</small></li>
@@ -103,13 +103,13 @@
         </ul>
       </figure>
       <p>Hover a mark to see what is wrong. The agent is told about both kinds of problem at the start of its next message and tells you which skills they are; fix the file in the editor, or ask the agent to fix it and keep the change.</p>
-      <p>To make the agent forget a skill, delete its folder in the <b>Files</b> tab.</p>
+      <p>To make the agent forget a skill, delete its folder in the <b>Files</b> panel.</p>
 
       <h2 id="notes">Notes, and making it forget</h2>
-      <p>Besides skills, the agent keeps short <b>notes</b> when you ask it to remember a fact, such as where things are or what you decided. A note's first line is its title, and a second note with the same title adds to it. The agent searches its notes when they are relevant. The <b>Notes</b> tab lists them, newest first. Notes made automatically by versions before 0.19 stay and are still searched.</p>
+      <p>Besides skills, the agent keeps short <b>notes</b> when you ask it to remember a fact, such as where things are or what you decided. A note's first line is its title, and a second note with the same title adds to it. The agent searches its notes when they are relevant. The <b>Learned</b> panel lists them, newest first. Notes made automatically by versions before 0.19 stay and are still searched.</p>
       <figure>
         <div class="mock" aria-hidden="true">
-          <div class="tabs"><span>Files</span><span>Skills</span><span class="on">Notes</span></div>
+          <div class="mock-bar"><b>Notes</b></div>
           <ul class="rows">
             <li><span>Releases are cut on Thursdays; the changelog must be ready by Wednesday evening.</span><span class="note-actions"><span class="forget">Forget</span><span class="keep">Keep</span></span><small>2 days ago</small></li>
           </ul>

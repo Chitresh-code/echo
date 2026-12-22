@@ -231,12 +231,12 @@ export function Explorer({ agentId, tree, letters, active, onOpen, onRefresh, on
           />
         ))}
         {tree?.truncated && (
-          <Typography component="li" color="text.secondary" sx={{ px: 2, py: 1, fontSize: 12 }}>
+          <Typography component="li" color="textSecondary" sx={{ px: 2, py: 1, fontSize: 12 }}>
             Only the first {tree.entries.length} entries are shown.
           </Typography>
         )}
         {tree && tree.entries.length === 0 && !naming && (
-          <Typography component="li" color="text.secondary" sx={{ px: 2, py: 1, fontSize: 12 }}>No files yet. Drop files here, or use the buttons above.</Typography>
+          <Typography component="li" color="textSecondary" sx={{ px: 2, py: 1, fontSize: 12 }}>No files yet. Drop files here, or use the buttons above.</Typography>
         )}
       </Box>
       {storage && <StorageLine storage={storage} />}
@@ -376,7 +376,7 @@ function ReplaceDialog({ conflict, onClose, onReplace, onSkip }: { conflict: Con
     <Dialog open onClose={onClose} aria-labelledby="replace-title">
       <DialogTitle id="replace-title">{taken.length === 1 ? `Replace ${taken[0]}?` : `Replace ${taken.length} files?`}</DialogTitle>
       <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 1.5 }}>
-        <Typography color="text.secondary">
+        <Typography color="textSecondary">
           {taken.length === 1 ? 'A file with this name is already in the workspace.' : 'These files are already in the workspace:'} Replacing overwrites it with the uploaded copy.
         </Typography>
         {taken.length > 1 && (

@@ -90,9 +90,25 @@ def test_parsing_keeps_a_failed_section_apart():
     assert ks.parse_probe("") == ks.Probe(None, None, None)
 
 
-def test_name_status_is_capped(monkeypatch):
+def test_changes_carry_their_line_counts(repo):
+    # Settings the agent controls must not change what is read.
+    git(repo, "config", "color.ui", "always")
+    (repo / "a b.txt").write_text("one\ntwo\n")
+    (repo / "gone.txt").write_text("x\n")
+    (repo / "pic").write_bytes(b"\0\1")
+    first = probe()
+    (repo / "a b.txt").write_text("one\n2\n3\n")
+    (repo / "gone.txt").unlink()
+    (repo / "pic").write_bytes(b"\0\2")
+    (repo / "né\tw").write_text("n\n")
+    changes = {c["path"]: (c["status"], c["added"], c["removed"]) for c in diff(first.tree, probe().tree)}
+    assert changes == {"a b.txt": ("M", 2, 1), "gone.txt": ("D", 0, 1), "pic": ("M", None, None), "né\tw": ("A", 1, 0)}
+
+
+def test_changes_are_capped(monkeypatch):
     monkeypatch.setattr(ks, "MAX_CHANGES", 2)
-    assert ks.parse_name_status("M\0a b\0A\0c\0D\0d\0") == [{"path": "a b", "status": "M"}, {"path": "c", "status": "A"}]
+    out = "".join(f":100644 100644 aaa bbb M\0{p}\0" for p in ("a", "b", "c")) + "1\t0\ta\x002\t0\tb\x003\t0\tc\0"
+    assert [(c["path"], c["added"]) for c in ks.parse_changes(out)] == [("a", 1), ("b", 2)]
 
 
 def put_back(start):

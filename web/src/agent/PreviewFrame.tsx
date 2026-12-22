@@ -74,7 +74,7 @@ export function PreviewFrame({ agentId, port, listening, shown }: Props) {
       {!listening && <Alert severity="info" sx={{ borderRadius: 0, py: 0 }}>Nothing is listening on port {port} now. The page shows its last state until the server starts again.</Alert>}
       {error && <Alert severity="error" onClose={() => setError('')} sx={{ borderRadius: 0, py: 0 }}>{error}</Alert>}
       {off ? (
-        <Typography color="text.secondary" sx={{ px: 2, py: 1.5, fontSize: 13 }}>
+        <Typography color="textSecondary" sx={{ px: 2, py: 1.5, fontSize: 13 }}>
           Previews are not set up on this Echo server, so pages cannot be shown here. Whoever runs it can turn them on with ECHO_PREVIEW_URL.
         </Typography>
       ) : url ? (

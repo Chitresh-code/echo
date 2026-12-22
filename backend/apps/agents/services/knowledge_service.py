@@ -309,26 +309,34 @@ def _object_id(lines: list[str] | None) -> str | None:
 
 
 async def tree_diff(settings: Settings, agent_id: str, a: str | None, b: str | None) -> list[dict] | None:
-    """Files that differ between two trees the probe wrote, as git's status letter and path. None
-    when either tree is unknown or git cannot read it any more."""
+    """Files that differ between two trees the probe wrote, as git's status letter, path and lines
+    added and removed. None when either tree is unknown or git cannot read it any more."""
     if not (a and b and _OBJECT_ID.fullmatch(a) and _OBJECT_ID.fullmatch(b)):
         return None
     if a == b:
         return []
     sandbox = RunnerSandbox(check_agent_id(agent_id), settings.runner_socket, settings.command_timeout)
-    result = await sandbox.execute(f"git diff --name-status -z --no-renames {a} {b}")
+    result = await sandbox.execute(f"git diff --raw --numstat -z --no-renames --no-ext-diff --no-textconv --no-color {a} {b}")
     if result.exit_code != 0:
         return None
-    return parse_name_status(result.stdout)
+    return parse_changes(result.stdout)
 
 
-def parse_name_status(stdout: str) -> list[dict]:
-    parts = stdout.split("\0")
-    changes = []
-    for status, path in zip(parts[::2], parts[1::2]):
-        if status and path and len(changes) < MAX_CHANGES:
-            changes.append({"path": path, "status": status[:1]})
-    return changes
+def parse_changes(stdout: str) -> list[dict]:
+    """`git diff --raw --numstat -z`: every file's `:<modes> <ids> <letter>` and path, then every
+    file's `added<tab>removed<tab>path`, with dashes for a binary file."""
+    changes: dict[str, dict] = {}
+    parts = iter(stdout.split("\0"))
+    for part in parts:
+        if part.startswith(":"):
+            path = next(parts, "")
+            if path and len(changes) < MAX_CHANGES:
+                changes[path] = {"path": path, "status": part.rsplit(" ", 1)[-1][:1], "added": None, "removed": None}
+        elif part.count("\t") >= 2:
+            added, removed, path = part.split("\t", 2)
+            if path in changes and added.isdigit() and removed.isdigit():
+                changes[path].update(added=int(added), removed=int(removed))
+    return list(changes.values())
 
 
 def changed_skills(before: dict[str, str], after: dict[str, str]) -> list[str]:

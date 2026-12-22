@@ -33,7 +33,7 @@ export function SettingsLabel({ state, yolo = false }: { state: ModelState; yolo
   }
   if (keys && keys.length === 0) {
     return (
-      <Typography sx={{ fontSize: 12, px: 1 }} color="text.secondary">
+      <Typography sx={{ fontSize: 12, px: 1 }} color="textSecondary">
         <Link component={RouterLink} to="/credentials">Add a model key</Link> to start a chat.
       </Typography>
     )

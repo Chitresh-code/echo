@@ -1,7 +1,9 @@
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import type { UserChat } from '../agent/chats'
+import type { OpenFiles } from '../agent/files'
 import { routes } from '../routes'
 import { click, fakeLayout, messageBox, ok, press, refused, settle, typeMessage } from '../test/dom'
 
@@ -9,7 +11,14 @@ import { click, fakeLayout, messageBox, ok, press, refused, settle, typeMessage 
 await import('./Workspace')
 
 // Monaco does not run in jsdom; the panel only needs something in the editor's place.
-vi.mock('../agent/Editor', () => ({ Editor: () => <p>editor</p> }))
+vi.mock('../agent/Editor', () => ({
+  Editor: ({ files }: { files: OpenFiles }) => (
+    <button onClick={() => files.update('notes.txt', { value: 'edited' })}>editor: {files.files.map((f) => f.value).join()}</button>
+  ),
+}))
+// Nor does xterm: a stand-in that counts how often it was made, since each one is a connection.
+let terminals = 0
+vi.mock('../agent/Terminal', () => ({ Terminal: () => (useState(() => ++terminals), <p>shell</p>) }))
 
 const KEY = { id: 'k1', label: 'Mine', provider: 'anthropic', created_at: '2026-11-01T00:00:00Z' }
 const ws = (name: string, used: string | null = null) => ({ id: 'w9', name, job: '', created_at: '2026-11-27T00:00:00Z', last_used_at: used, approval_mode: 'ask' })
@@ -17,7 +26,7 @@ const usage = { inputTokens: 10, outputTokens: 5, cacheReadInputTokens: 0, cache
 
 /** A turn's event stream that the test writes to, and that ends when the page aborts the request.
  *  Like the server's, it starts with the turn's id. */
-function turnStream(signal?: AbortSignal | null) {
+function turnStream(id: string, signal?: AbortSignal | null) {
   let ctl!: ReadableStreamDefaultController<Uint8Array>
   const body = new ReadableStream<Uint8Array>({ start: (c) => void (ctl = c) })
   const turn = {
@@ -28,7 +37,7 @@ function turnStream(signal?: AbortSignal | null) {
     close: () => ctl.close(),
     drop: () => ctl.error(new TypeError('network error')),
   }
-  turn.send('turn', { id: 't1' })
+  turn.send('turn', { id })
   signal?.addEventListener('abort', () => {
     turn.aborted = true
     ctl.error(new DOMException('The request was stopped.', 'AbortError'))
@@ -41,10 +50,10 @@ let workspace: ReturnType<typeof ws>
 let turns: ReturnType<typeof turnStream>[]
 let refuseTurn: Response | null
 let stored: Record<string, unknown> | null
-let listed: { id: string; title: string; created_at: string; updated_at: string; running: boolean }[]
-let listFails: boolean
+let listed: UserChat[]
 let patchFails: boolean
 let answerGone: boolean
+let ports: number[]
 let root: Root
 let host: HTMLElement
 let router: ReturnType<typeof createMemoryRouter>
@@ -55,9 +64,10 @@ beforeEach(() => {
   refuseTurn = null
   stored = null
   listed = []
-  listFails = false
   patchFails = false
   answerGone = false
+  ports = []
+  terminals = 0
   workspace = ws('New workspace')
   fakeLayout()
   Element.prototype.scrollIntoView = () => {}
@@ -77,20 +87,20 @@ beforeEach(() => {
     if (url === '/api/agents/w9') return ok(workspace)
     if (url === '/api/agents/gone') return refused(404, 'not_found', 'This workspace does not exist.')
     if (url === '/api/credentials') return ok([KEY])
-    if (url.endsWith('/tree')) return ok({ entries: [], truncated: false })
+    if (url.endsWith('/tree')) return ok({ entries: [{ path: 'notes.txt', type: 'file' }], truncated: false })
+    if (url.endsWith('/processes')) return ok({ processes: [], ports })
+    if (url.endsWith('/terminals')) return ok({ terminals: [{ id: 'a', started_at: 1 }] })
+    if (url.includes('/file?')) return ok({ path: 'notes.txt', content: 'as saved', encoding: 'utf-8' })
     if (url.endsWith('/git/status')) return ok([])
     if (url.endsWith('/chats') && method === 'POST') return ok({ id: 'c1' })
     if (/^\/api\/agents\/w9\/chats\/c1[0]*$/.test(url)) return stored ? ok(stored) : refused(404, 'chat_not_found', 'This chat does not exist.')
     if (url.endsWith('/stop')) return ok({ stopping: true })
-    if (url.startsWith('/api/agents/w9/chats?') || (url === '/api/agents/w9/chats' && method === 'GET')) {
-      if (listFails) return refused(503, 'unavailable', 'The service is busy. Try again in a moment.')
-      const page = url.includes('before=') ? listed.slice(1) : listed.slice(0, 1)
-      return ok({ chats: page, more: !url.includes('before=') && listed.length > 1 })
-    }
+    if (url === '/api/chats') return ok({ chats: listed, more: false })
     if (method === 'DELETE' && url.startsWith('/api/agents/w9/chats/')) return ok({ deleted: true })
     if (url.endsWith('/turns') || url.endsWith('/events')) {
       if (refuseTurn && method === 'POST') return refuseTurn
-      const turn = turnStream(init.signal)
+      const started = turns.filter((t) => t.url.endsWith('/turns')).length
+      const turn = turnStream(method === 'POST' ? `t${started + 1}` : url.split('/').at(-2)!, init.signal)
       turn.url = url
       turns.push(turn)
       return turn.response
@@ -120,7 +130,10 @@ async function open(path: string, state?: unknown) {
 
 const turnPosts = () => calls.filter((c) => c.url.endsWith('/turns'))
 const heading = () => document.querySelector('main h1')?.textContent
-const sidebarNames = () => [...document.querySelectorAll('section[aria-labelledby="recent-heading"] li a')].map((a) => a.textContent)
+const workspaceName = () => document.querySelector('header [aria-label$=", rename"]')?.textContent
+const section = (name: string) => document.querySelector(`main section[aria-label="${name}"]`) as HTMLElement | null
+const rail = (name: string) => document.querySelector(`[role="toolbar"] [aria-label^="${name}"]`) as HTMLElement
+const sidebarRows = () => [...document.querySelectorAll('nav[aria-label="Chats"] li a')].map((a) => a.textContent)
 const byText = (selector: string, text: string) => [...document.querySelectorAll(selector)].find((e) => e.textContent?.trim() === text) as HTMLElement
 const byLabel = (label: string) => document.querySelector(`[aria-label="${label}"]`) as HTMLElement
 
@@ -146,14 +159,19 @@ test('the message from home is sent once, and not again after a reload', async (
 
 test('the title renames the header and the sidebar, even after done', async () => {
   await open('/w/w9')
-  expect(heading()).toBe('New workspace')
+  expect(workspaceName()).toBe('New workspace')
+  expect(heading()).toBe('New chat')
   workspace = ws('fix the flaky test', '2026-11-27T10:00:00Z')
+  listed = [summary('c1', 'fix the test', true)]
   await typeMessage('fix the flaky test')
   await press(messageBox(), 'Enter')
   turns[0].send('text', { text: 'On it.' })
   await settle()
   // The api names it from the message as the turn starts.
-  expect(heading()).toBe('fix the flaky test')
+  expect(workspaceName()).toBe('fix the flaky test')
+  expect(heading()).toBe('fix the test')
+  // The chat list is asked for again as the turn starts, not at its next interval.
+  expect(sidebarRows()).toEqual(['fix the testWorkingfix the flaky test'])
   turns[0].send('done', { stopReason: 'end_turn', usage })
   await settle()
   // The reply is over: the box can send again while the title is still on its way.
@@ -161,9 +179,9 @@ test('the title renames the header and the sidebar, even after done', async () =
   turns[0].send('title', { name: 'Flaky test fix' })
   turns[0].close()
   await settle()
-  expect(heading()).toBe('Flaky test fix')
-  expect(sidebarNames()).toContain('Flaky test fix')
-  expect(document.title).toBe('Flaky test fix · Echo')
+  expect(workspaceName()).toBe('Flaky test fix')
+  expect(sidebarRows()[0]).toContain('Flaky test fix')
+  expect(document.title).toBe('fix the test · Flaky test fix · Echo')
 })
 
 test('your own message is shown as Markdown', async () => {
@@ -187,7 +205,7 @@ test('a turn refused before it starts puts the message back and says why', async
 
 test('a Learned link opens the panel, and the panel state is remembered', async () => {
   await open('/w/w9')
-  expect(document.querySelector('section[aria-label="Workspace panel"]')).toBeNull()
+  expect(section('Files')).toBeNull()
   await typeMessage('learn something')
   await press(messageBox(), 'Enter')
   turns[0].send('done', { stopReason: 'end_turn', usage, learned: ['weekly-report'] })
@@ -195,12 +213,13 @@ test('a Learned link opens the panel, and the panel state is remembered', async 
   await settle()
   await click(byText('button', 'weekly-report'))
   await settle()
-  expect(document.querySelector('section[aria-label="Workspace panel"]')).toBeTruthy()
+  expect(section('Files')).toBeTruthy()
   expect(calls.some((c) => c.url.includes('path=.agent%2Fskills%2Fweekly-report%2FSKILL.md'))).toBe(true)
-  expect(localStorage.getItem('echo.panel')).toBe('open')
-  await click(byLabel('Close panel'))
-  expect(localStorage.getItem('echo.panel')).toBe('closed')
-  expect(byLabel('Files and preview').getAttribute('aria-pressed')).toBe('false')
+  expect(localStorage.getItem('echo.panel')).toBe('files')
+  await click(byLabel('Close Files'))
+  expect(localStorage.getItem('echo.panel')).toBe('none')
+  expect(rail('Files').getAttribute('aria-pressed')).toBe('false')
+  expect(document.activeElement).toBe(rail('Files'))
 })
 
 test('a remembered note and an AGENTS.md that was put back show under the reply', async () => {
@@ -321,44 +340,12 @@ test('a tab from before chats had addresses goes back to its chat', async () => 
   expect(sessionStorage.getItem('echo.chat.w9')).toBeNull()
 })
 
-const summary = (id: string, title: string, running = false) => ({ id, title, created_at: '2026-11-27T10:00:00Z', updated_at: '2026-11-27T10:00:00Z', running })
-const listLinks = () => [...document.querySelectorAll('[role="dialog"][aria-label="Chats"] li a')].map((a) => a.textContent)
-
-test('the chat list opens a chat, pages, and marks one still running', async () => {
-  listed = [summary('c1', 'long job', true), summary('c2'.padEnd(32, '0'), 'older chat')]
-  stored = storedChat('done', [{ event: 'text', data: { text: 'All done' } }])
-  await open('/w/w9')
-  await click(byLabel('Chats'))
-  await settle()
-  expect(listLinks()).toEqual(['long jobWorking now'])
-  await click(byText('[role="dialog"] button', 'Show more'))
-  await settle()
-  expect(listLinks()).toHaveLength(2)
-  expect((byLabel('Delete chat long job') as HTMLButtonElement).disabled).toBe(true)
-  await click(document.querySelector('[role="dialog"][aria-label="Chats"] li a') as HTMLElement)
-  await settle()
-  expect(router.state.location.pathname).toBe('/w/w9/c/c1')
-  expect(chatText()).toContain('All done')
-})
-
-test('the chat list says when it is empty, and offers Retry when it fails', async () => {
-  listFails = true
-  await open('/w/w9')
-  await click(byLabel('Chats'))
-  await settle()
-  expect(document.body.textContent).toContain('The chats could not be loaded. The service is busy.')
-  listFails = false
-  await click(byText('[role="dialog"] button', 'Retry'))
-  await settle()
-  expect(document.body.textContent).toContain('No chats yet.')
-})
+const summary = (id: string, title: string, running = false): UserChat => ({ agent_id: 'w9', waiting: false, id, title, created_at: '2026-11-27T10:00:00Z', updated_at: '2026-11-27T10:00:00Z', running })
 
 test('deleting the open chat asks first, then starts a new one', async () => {
   listed = [summary('c1', 'long job')]
   stored = storedChat('done', [])
   await open('/w/w9/c/c1')
-  await click(byLabel('Chats'))
-  await settle()
   await click(byLabel('Delete chat long job'))
   await settle()
   expect(calls.some((c) => c.method === 'DELETE')).toBe(false)
@@ -370,8 +357,8 @@ test('deleting the open chat asks first, then starts a new one', async () => {
 
 test('Rename from the header menu keeps the field open and saves', async () => {
   await open('/w/w9')
-  await click(byLabel('Workspace options'))
-  await click(byText('[role="menuitem"]', 'Rename'))
+  await click(byLabel('Chat and workspace options'))
+  await click(byText('[role="menuitem"]', 'Rename workspace'))
   await settle()
   const input = byLabel('Workspace name') as HTMLInputElement
   expect(document.activeElement).toBe(input)
@@ -383,7 +370,7 @@ test('Rename from the header menu keeps the field open and saves', async () => {
   await press(input, 'Enter')
   await settle()
   expect(calls.find((c) => c.method === 'PATCH')).toMatchObject({ url: '/api/agents/w9', body: { name: 'Renamed' } })
-  expect(heading()).toBe('Renamed')
+  expect(workspaceName()).toBe('Renamed')
 })
 
 test('a missing workspace says so and links home', async () => {
@@ -472,7 +459,7 @@ test('/approvals switches to yolo, the label says so, and a refused save keeps a
 
 test('Name and purpose saves the approval mode', async () => {
   await open('/w/w9')
-  await click(byLabel('Workspace options'))
+  await click(byLabel('Chat and workspace options'))
   await click(byText('[role="menuitem"]', 'Name and purpose…'))
   await settle()
   const ask = document.querySelector('input[type="checkbox"]') as HTMLInputElement
@@ -482,4 +469,146 @@ test('Name and purpose saves the approval mode', async () => {
   await settle()
   expect(calls.find((c) => c.method === 'PATCH')).toMatchObject({ body: { name: 'New workspace', job: '', approval_mode: 'yolo' } })
   expect(settingsLabel().textContent).toBe('claude-haiku-5-5 · yolo')
+})
+
+const shown = (name: string) => !!section(name) && getComputedStyle(section(name)!).display !== 'none'
+
+test('one panel at a time, remembered after a reload', async () => {
+  await open('/w/w9')
+  // Overview opens by itself where there is room.
+  expect(shown('Overview')).toBe(true)
+  await click(rail('Learned'))
+  expect([shown('Overview'), shown('Learned')]).toEqual([false, true])
+  act(() => root.unmount())
+  root = createRoot(host)
+  await open('/w/w9')
+  expect(shown('Learned')).toBe(true)
+  await click(rail('Learned'))
+  expect(shown('Learned')).toBe(false)
+})
+
+test('the terminal opens with no panel, and keeps its connection as panels open around it', async () => {
+  await open('/w/w9')
+  await click(rail('Overview'))
+  await press(document.body, '`', { code: 'Backquote', ctrlKey: true })
+  await settle()
+  const terminal = section('Terminal panel')
+  expect(terminal?.textContent).toContain('shell')
+  for (const name of ['Files', 'Preview', 'Overview']) await click(rail(name))
+  await settle()
+  expect(section('Terminal panel')).toBe(terminal)
+  expect(terminals).toBe(1)
+  await press(document.body, '`', { code: 'Backquote', ctrlKey: true })
+  expect(rail('Terminal').getAttribute('aria-pressed')).toBe('false')
+})
+
+test('unsaved edits survive closing Files', async () => {
+  await open('/w/w9')
+  await click(rail('Files'))
+  await settle()
+  await click(byText('main button', 'notes.txt'))
+  await settle()
+  await click(byText('main button', 'editor: as saved'))
+  await click(byLabel('Close Files'))
+  await click(rail('Learned'))
+  await click(rail('Files'))
+  expect(byText('main button', 'editor: edited')).toBeTruthy()
+})
+
+test('the arrow keys move along the rail, which is one tab stop', async () => {
+  await open('/w/w9')
+  rail('Overview').focus()
+  await press(rail('Overview'), 'ArrowUp')
+  expect(document.activeElement).toBe(rail('Learned'))
+  expect([...document.querySelectorAll('[role="toolbar"] [tabindex="0"]')]).toEqual([rail('Learned')])
+})
+
+test('the header menu starts a new chat here, and deletes the open one', async () => {
+  listed = [summary('c1', 'long job')]
+  stored = storedChat('done', [])
+  await open('/w/w9/c/c1')
+  expect(heading()).toBe('long job')
+  await click(byLabel('Chat and workspace options'))
+  await click(byText('[role="menuitem"]', 'Delete chat…'))
+  expect(calls.some((c) => c.method === 'DELETE')).toBe(false)
+  listed = []
+  await click(byText('[role="dialog"] button', 'Delete'))
+  await settle()
+  expect(calls.some((c) => c.method === 'DELETE' && c.url === '/api/agents/w9/chats/c1')).toBe(true)
+  expect(router.state.location.pathname).toBe('/w/w9')
+  expect(sidebarRows()).toEqual([])
+  await click(byLabel('Chat and workspace options'))
+  expect(byText('[role="menuitem"]', 'Delete chat…').getAttribute('aria-disabled')).toBe('true')
+})
+
+test('on a phone a panel covers the chat, and Back returns to it', async () => {
+  fakeLayout(390)
+  stored = storedChat('done', [{ event: 'text', data: { text: 'All done' } }])
+  await open('/w/w9/c/c1')
+  expect(document.querySelector('[role="toolbar"]')).toBeNull()
+  await click(byLabel('Workspace'))
+  expect(shown('Overview')).toBe(true)
+  expect(document.activeElement).toBe(byLabel('Back to the chat'))
+  await click(byText('main button', 'Files'))
+  expect(router.state.location.search).toBe('?panel=files')
+  await settle()
+  await click(byText('main button', 'notes.txt'))
+  await settle()
+  await click(byText('main button', 'All files'))
+  expect(byText('main button', 'notes.txt')).toBeTruthy()
+  // The phone's own Back button.
+  await act(async () => router.navigate(-1))
+  await settle()
+  expect(router.state.location).toMatchObject({ pathname: '/w/w9/c/c1', search: '' })
+  expect(chatText()).toContain('All done')
+  expect(document.activeElement).toBe(byLabel('Workspace'))
+  // What a phone shows says nothing about a wide screen.
+  expect(localStorage.getItem('echo.panel')).toBeNull()
+})
+
+test('on a phone opening another chat closes the panel', async () => {
+  fakeLayout(390)
+  stored = storedChat('done', [])
+  await open('/w/w9')
+  await click(byLabel('Workspace'))
+  await act(async () => router.navigate('/w/w9/c/c1'))
+  await settle()
+  expect(section('Overview')).toBeNull()
+})
+
+test('steps show while the turn runs and fold after it, and late changes land on their own reply', async () => {
+  await open('/w/w9')
+  await typeMessage('long job')
+  await press(messageBox(), 'Enter')
+  turns[0].send('text', { text: 'Looking first.' })
+  turns[0].send('tool', { id: 's1', name: 'shell' })
+  turns[0].send('tool_detail', { id: 's1', detail: 'npm test' })
+  turns[0].send('tool_result', { id: 's1', ok: false })
+  turns[0].send('text', { text: 'All done.' })
+  await settle()
+  expect(chatText()).toContain('npm test')
+  turns[0].send('done', { stopReason: 'end_turn', usage })
+  await settle()
+  expect(chatText()).not.toContain('npm test')
+  expect(chatText()).toContain('Looking first.')
+  const fold = [...document.querySelectorAll('section[aria-label="Chat"] button[aria-expanded]')].find((b) => b.textContent?.startsWith('Worked')) as HTMLElement
+  expect(fold.textContent).toMatch(/^Worked for \d+ s, 1 step, 1 failed$/)
+  await click(fold)
+  expect(chatText()).toContain('npm test')
+
+  // The next message is sent before the first turn's files have been compared.
+  await typeMessage('and another')
+  await press(messageBox(), 'Enter')
+  await settle()
+  turns[1].send('text', { text: 'Second reply' })
+  turns[0].send('changed', { files: [{ path: 'notes.txt', status: 'M', added: 2, removed: 0 }], total: 1, overlapped: false })
+  turns[0].close()
+  await settle()
+  const card = section('Changed files')!
+  expect(card.compareDocumentPosition(byText('section[aria-label="Chat"] p', 'and another')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(chatText()).toContain('Second reply')
+  // The second turn still runs: the first one's stream closing did not end it.
+  expect(byLabel('Stop')).toBeTruthy()
+  await click(card.querySelector('li button') as HTMLElement)
+  expect(shown('Files')).toBe(true)
 })

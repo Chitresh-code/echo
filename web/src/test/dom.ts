@@ -10,10 +10,13 @@ export const ok = (data: unknown) => new Response(JSON.stringify({ success: true
 export const refused = (status: number, code: string, message: string) =>
   new Response(JSON.stringify({ success: false, error: { code, message } }), { status })
 
-/** jsdom has no media queries or layout: the wide layout, and an empty caret rectangle for ProseMirror. */
-export function fakeLayout() {
+/** jsdom has no media queries or layout: a window this wide with every element filling it (1200 px, or a
+ *  phone's 390), and an empty caret rectangle for ProseMirror. */
+export function fakeLayout(width = 1200) {
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => width })
+  globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver
   globalThis.matchMedia = ((query: string) => ({
-    matches: query.includes('min-width'), media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {},
+    matches: width >= Number(/min-width:\s*(\d+)/.exec(query)?.[1] ?? Infinity), media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {},
   })) as unknown as typeof matchMedia
   Range.prototype.getClientRects = () => ({ length: 0, item: () => null, [Symbol.iterator]: [][Symbol.iterator] }) as unknown as DOMRectList
   Range.prototype.getBoundingClientRect = () => new DOMRect()

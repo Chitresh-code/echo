@@ -38,7 +38,7 @@ export function useApprovalMode(agent: Agent | null, onSaved: (agent: Agent) => 
   return { mode, command }
 }
 
-const NOT_READY: Partial<Record<McpServer['status'], string>> = {
+export const NOT_READY: Partial<Record<McpServer['status'], string>> = {
   needs_auth: 'Needs connecting in Connectors',
   needs_scope: 'Needs reconnecting in Connectors',
   tools_changed: 'Tools changed: review them in Connectors',
@@ -118,5 +118,7 @@ export function useMcpServers(agentId: string, onError: (text: string) => void) 
       return on ? `${option.label} on for this workspace` : `${option.label} off for this workspace`
     },
   }
-  return { servers, chosen, save, command }
+  return { servers, chosen, save, command, loadError, load }
 }
+
+export type McpServers = ReturnType<typeof useMcpServers>

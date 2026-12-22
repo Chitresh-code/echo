@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { apply, fromTurns, learnedItems } from './Chat'
+import { folds, summary, type Part } from './Steps'
 
 const usage = { inputTokens: 1, outputTokens: 2, cacheReadInputTokens: 0, cacheWriteInputTokens: 0 }
 
@@ -113,4 +114,30 @@ describe('fromTurns', () => {
     const [, older] = fromTurns([turn(null, [done])])
     expect(older.role === 'agent' && older.usage?.costMicros).toBe(100)
   })
+})
+
+describe('a finished turn folds its steps', () => {
+  const tool = (id: string, ok = true): Part => ({ kind: 'tool', id, name: 'shell', ok })
+  const approval = (decision?: 'allow' | 'always' | 'deny' | 'timeout'): Part => ({ kind: 'approval', id: 'a', tool: 'shell', server: null, hints: null, subagent: null, input: {}, decision })
+
+  it('but never what the agent wrote, a refused approval or a missing server', () => {
+    const kept: Part[] = [{ kind: 'text', text: 'Hi' }, approval('deny'), approval('timeout'), approval(), { kind: 'unavailable', server: 's', reason: 'r', detail: '' }]
+    const folded: Part[] = [tool('1'), { kind: 'delegate', id: 'd', task: 't', tools: [] }, { kind: 'plan', items: [] }, approval('allow'), approval('always')]
+    expect(kept.filter(folds)).toEqual([])
+    expect(folded.filter(folds)).toEqual(folded)
+  })
+
+  it('and counts them, the failed ones too', () => {
+    expect(summary([tool('1'), tool('2', false), { kind: 'delegate', id: 'd', task: 't', tools: [] }], 72)).toBe('Worked for 1 min 12 s, 3 steps, 1 failed')
+    expect(summary([tool('1')])).toBe('Worked, 1 step')
+    expect(summary([{ kind: 'plan', items: [] }], 9)).toBe('Worked for 9 s')
+  })
+})
+
+it('a stored turn has its changed files on its own reply', () => {
+  const changed = { files: [{ path: 'a.ts', status: 'M', added: 1, removed: 0 }], total: 1, overlapped: false }
+  const turn = (id: string, events: object[]) => ({ id, prompt: 'go', model: null, effort: null, status: 'done', usage: null, truncated: false, started_at: '2026-12-01T00:00:00Z', ended_at: '2026-12-01T00:00:02Z', events })
+  const [, first, , second] = fromTurns([turn('t1', [{ event: 'done', data: { stopReason: 'end_turn', usage } }, { event: 'changed', data: changed }]), turn('t2', [])] as never)
+  expect(first).toMatchObject({ turn: 't1', changed })
+  expect(second).not.toHaveProperty('changed')
 })

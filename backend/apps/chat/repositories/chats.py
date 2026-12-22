@@ -7,6 +7,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from apps.agents.repositories.agents import agents
 from core.db import metadata
 
 chats = sa.Table(
@@ -79,6 +80,23 @@ async def list_for(db: AsyncSession, agent_id: str, limit: int, before: tuple[da
         at, chat_id = before
         query = query.where(sa.or_(chats.c.updated_at < at, sa.and_(chats.c.updated_at == at, chats.c.id < chat_id)))
     query = query.order_by(chats.c.updated_at.desc(), chats.c.id.desc()).limit(limit)
+    return [dict(row._mapping) for row in await db.execute(query)]
+
+
+async def list_for_user(db: AsyncSession, user_id: str, limit: int, before: tuple[datetime, str, str] | None = None, search: str | None = None) -> list[dict]:
+    """Chats of every agent the user owns, most recently used first, after the (updated_at, agent_id,
+    id) of the last one shown. `search` keeps those whose title or agent's name contains it."""
+    query = sa.select(chats.c.agent_id, *_CHAT).join(agents, agents.c.id == chats.c.agent_id).where(agents.c.owner_id == user_id)
+    if search:
+        query = query.where(sa.or_(chats.c.title.icontains(search, autoescape=True), agents.c.name.icontains(search, autoescape=True)))
+    if before:
+        at, agent_id, chat_id = before
+        query = query.where(sa.or_(
+            chats.c.updated_at < at,
+            sa.and_(chats.c.updated_at == at, chats.c.agent_id < agent_id),
+            sa.and_(chats.c.updated_at == at, chats.c.agent_id == agent_id, chats.c.id < chat_id),
+        ))
+    query = query.order_by(chats.c.updated_at.desc(), chats.c.agent_id.desc(), chats.c.id.desc()).limit(limit)
     return [dict(row._mapping) for row in await db.execute(query)]
 
 

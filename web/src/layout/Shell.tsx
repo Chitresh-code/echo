@@ -1,12 +1,16 @@
 import MenuIcon from '@mui/icons-material/Menu'
 import { Box, Drawer, IconButton, useMediaQuery } from '@mui/material'
 import { useEffect, useState } from 'react'
-import { Outlet, useLocation } from 'react-router'
+import { Outlet, useLocation, useMatch } from 'react-router'
+import { ChatsProvider } from './chats'
 import { Logo } from './Logo'
 import { Sidebar } from './Sidebar'
 import { WorkspacesProvider } from './workspaces'
 
 const STORED = 'echo.sidebar'
+
+/** What a page gets from the shell: how to open the sidebar, or null while it is on screen. */
+export type ShellContext = { openSidebar: (() => void) | null }
 
 function readCollapsed() {
   try {
@@ -23,6 +27,9 @@ export function Shell() {
   const [drawer, setDrawer] = useState(false)
   const { pathname } = useLocation()
   useEffect(() => setDrawer(false), [pathname])
+  // The workspace page has its own header, with this button in it: a phone has no room for both.
+  const ownHeader = useMatch('/w/*')
+  const openSidebar = wide ? null : () => setDrawer(true)
 
   function toggle() {
     const next = !collapsed
@@ -35,21 +42,21 @@ export function Shell() {
   }
 
   return (
-    <WorkspacesProvider>
+    <WorkspacesProvider><ChatsProvider>
       <Box sx={{ height: '100%', display: 'flex' }}>
         {wide ? (
-          <Box component="nav" aria-label="Workspaces" sx={{ width: collapsed ? 60 : 264, flexShrink: 0, borderRight: 1, borderColor: 'divider' }}>
+          <Box component="nav" aria-label="Chats" sx={{ width: collapsed ? 60 : 276, flexShrink: 0, borderRight: 1, borderColor: 'divider' }}>
             <Sidebar collapsed={collapsed} onToggle={toggle} />
           </Box>
         ) : (
           <Drawer open={drawer} onClose={() => setDrawer(false)}>
-            <Box component="nav" aria-label="Workspaces" sx={{ width: 280, height: '100%' }}>
-              <Sidebar />
+            <Box component="nav" aria-label="Chats" sx={{ width: '100vw', height: '100%' }}>
+              <Sidebar onClose={() => setDrawer(false)} />
             </Box>
           </Drawer>
         )}
         <Box sx={{ flexGrow: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
-          {!wide && (
+          {!wide && !ownHeader && (
             <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 1, minHeight: 48, borderBottom: 1, borderColor: 'divider', bgcolor: 'background.paper' }}>
               <IconButton aria-label="Open sidebar" onClick={() => setDrawer(true)}>
                 <MenuIcon />
@@ -59,10 +66,10 @@ export function Shell() {
             </Box>
           )}
           <Box sx={{ flexGrow: 1, minHeight: 0, overflow: 'auto' }}>
-            <Outlet />
+            <Outlet context={{ openSidebar } satisfies ShellContext} />
           </Box>
         </Box>
       </Box>
-    </WorkspacesProvider>
+    </ChatsProvider></WorkspacesProvider>
   )
 }

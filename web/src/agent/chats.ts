@@ -2,7 +2,8 @@ import type { TurnEvent } from '../api/stream'
 import type { Usage } from '../api/types'
 
 export type ChatSummary = { id: string; title: string; created_at: string; updated_at: string; running: boolean }
-export type ChatList = { chats: ChatSummary[]; more: boolean }
+/** A chat as the list across workspaces has it: where it lives, and whether its turn waits for an approval. */
+export type UserChat = ChatSummary & { agent_id: string; waiting: boolean }
 export type TurnStatus = 'running' | 'done' | 'failed' | 'stopped' | 'interrupted'
 export type StoredTurn = {
   id: string

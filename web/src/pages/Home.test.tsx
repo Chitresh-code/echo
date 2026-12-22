@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { createMemoryRouter, RouterProvider } from 'react-router'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { routes } from '../routes'
-import { click, fakeLayout, messageBox, ok, press, refused, typeMessage } from '../test/dom'
+import { fakeLayout, messageBox, ok, press, refused, typeMessage } from '../test/dom'
 
 vi.mock('./Workspace', () => ({ default: () => <p>workspace page</p> }))
 
@@ -29,6 +29,7 @@ beforeEach(() => {
     if (own) return own
     if (url === '/api/auth/me') return ok({ id: 'u', name: 'Ada Lovelace', email: 'ada@example.com' })
     if (url === '/api/agents') return method === 'POST' ? ok(CREATED) : ok([])
+    if (url === '/api/chats') return ok({ chats: [], more: false })
     if (url === '/api/credentials') return ok(keys)
     return refused(404, 'not_found', 'Not found.')
   })
@@ -61,8 +62,39 @@ test('a message starts a new workspace and hands the message to it', async () =>
   expect(posts()).toEqual([{ method: 'POST', url: '/api/agents', body: {} }])
   expect(router.state.location.pathname).toBe('/w/w9')
   expect(router.state.location.state).toEqual({ send: 'fix the *flaky* test' })
-  // The sidebar has it before the workspace page loads anything.
-  expect(document.querySelector('section[aria-labelledby="recent-heading"] a[href="/w/w9"]')).toBeTruthy()
+})
+
+async function startIn(id: string) {
+  const select = document.querySelector('#start-in') as HTMLSelectElement
+  await act(async () => {
+    select.value = id
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+}
+
+test('a chat can start in an existing workspace, without making one', async () => {
+  answer = (method, url) => (method === 'GET' && url === '/api/agents' ? ok([CREATED]) : url === '/api/agents/w9' ? ok(CREATED) : undefined)
+  await open('/')
+  await startIn('w9')
+  await typeMessage('one more thing')
+  await press(messageBox(), 'Enter')
+  expect(posts()).toEqual([])
+  expect(router.state.location.pathname).toBe('/w/w9')
+  expect(router.state.location.state).toEqual({ send: 'one more thing' })
+})
+
+test('a workspace deleted meanwhile says so and keeps the message', async () => {
+  let there = true
+  answer = (method, url) => (method === 'GET' && url === '/api/agents' ? ok(there ? [CREATED, { ...CREATED, id: 'w8' }] : [{ ...CREATED, id: 'w8' }]) : undefined)
+  await open('/')
+  await startIn('w9')
+  there = false
+  await typeMessage('keep this')
+  await press(messageBox(), 'Enter')
+  expect(router.state.location.pathname).toBe('/')
+  expect(document.body.textContent).toContain('That workspace was deleted.')
+  expect(messageBox().editor.getMarkdown()).toBe('keep this')
+  expect((document.querySelector('#start-in') as HTMLSelectElement).value).toBe('')
 })
 
 test('at the workspace limit it says why and keeps the message', async () => {
@@ -100,7 +132,7 @@ test('with keys but no model chosen it asks for one and keeps the message', asyn
 test('the draft is kept across a trip to Credentials', async () => {
   await open('/')
   await typeMessage('half a thought')
-  await click([...document.querySelectorAll('nav a, aside a')].find((a) => a.textContent?.includes('Credentials')) as HTMLElement)
+  await act(async () => router.navigate('/credentials'))
   expect(router.state.location.pathname).toBe('/credentials')
   await act(async () => router.navigate('/'))
   expect(messageBox().editor.getMarkdown()).toBe('half a thought')

@@ -36,7 +36,7 @@ function KeyRow({ credential, onDelete }: { credential: Credential; onDelete: ()
               {PROVIDERS[credential.provider]}
             </Box>
           </Box>
-          <Typography color="text.secondary" noWrap title={credential.base_url ?? undefined} sx={{ fontSize: 12, mt: 0.25 }}>
+          <Typography color="textSecondary" noWrap title={credential.base_url ?? undefined} sx={{ fontSize: 12, mt: 0.25 }}>
             <Box component="span" sx={{ fontFamily: MONO }}>•••• {credential.key_hint}</Box>
             {' · '}Added {ago(credential.created_at)}
             {credential.base_url && <>{' · '}<Box component="span" sx={{ fontFamily: MONO }}>{host(credential.base_url)}</Box></>}
@@ -58,7 +58,7 @@ function KeyRow({ credential, onDelete }: { credential: Credential; onDelete: ()
           ) : !models ? (
             <CircularProgress size={16} aria-label="Loading models" />
           ) : models.length === 0 ? (
-            <Typography color="text.secondary" sx={{ fontSize: 13 }}>This key lists no models.</Typography>
+            <Typography color="textSecondary" sx={{ fontSize: 13 }}>This key lists no models.</Typography>
           ) : (
             <Box component="ul" aria-label={`Models for ${credential.label}`} sx={{ listStyle: 'none', m: 0, p: 0, display: 'flex', flexWrap: 'wrap', gap: 0.75, maxHeight: 160, overflowY: 'auto' }}>
               {models.map((m) => (
@@ -215,7 +215,7 @@ export function Credentials() {
         <Box sx={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 2, flexWrap: 'wrap' }}>
           <Box sx={{ flex: '1 1 320px' }}>
             <Typography component="h1" sx={{ fontSize: 24, fontWeight: 600, letterSpacing: '-0.01em' }}>Credentials</Typography>
-            <Typography color="text.secondary" sx={{ fontSize: 14, mt: 0.5 }}>Model provider keys, stored encrypted. Your agents use them to think; they never enter an agent's sandbox.</Typography>
+            <Typography color="textSecondary" sx={{ fontSize: 14, mt: 0.5 }}>Model provider keys, stored encrypted. Your agents use them to think; they never enter an agent's sandbox.</Typography>
           </Box>
           {keys && keys.length > 0 && addButton}
         </Box>
@@ -229,7 +229,7 @@ export function Credentials() {
             <KeyOutlined sx={{ fontSize: 28, color: 'text.secondary' }} />
             <Box>
               <Typography sx={{ fontWeight: 600 }}>No keys yet</Typography>
-              <Typography color="text.secondary" sx={{ fontSize: 14 }}>Add a key from a model provider, and your agents can start working.</Typography>
+              <Typography color="textSecondary" sx={{ fontSize: 14 }}>Add a key from a model provider, and your agents can start working.</Typography>
             </Box>
             {addButton}
           </Box>
@@ -257,7 +257,7 @@ export function Credentials() {
         <Dialog open onClose={() => setDeleting(null)}>
           <DialogTitle>Delete {deleting.label}?</DialogTitle>
           <DialogContent>
-            <Typography color="text.secondary">Chats that use this key stop working until you pick another one.</Typography>
+            <Typography color="textSecondary">Chats that use this key stop working until you pick another one.</Typography>
           </DialogContent>
           <DialogActions sx={{ px: 3, pb: 2 }}>
             <Button onClick={() => setDeleting(null)}>Cancel</Button>

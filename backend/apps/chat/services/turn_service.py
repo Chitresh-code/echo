@@ -49,6 +49,10 @@ SideTask = Callable[[], Awaitable[str | None]]
 MAX_EVENTS = 5000
 MAX_EVENT_BYTES = 2_000_000
 ENDING_EVENTS = {"done", "error", "stopped"}
+# Kept whatever the turn's size: how it ended and what it changed.
+ALWAYS_STORED = ENDING_EVENTS | {"changed"}
+# Files named in a turn's `changed` event; the event also says how many there are in all.
+MAX_CHANGED_SHOWN = 100
 # Not part of the chat: the workspace's new name, which the sidebar shows.
 UNSTORED_EVENTS = {"title"}
 # How long a request waits for an ended turn to be stored: usually milliseconds, longer while side work or a busy database holds it.
@@ -106,7 +110,7 @@ class LiveTurn:
         if event in UNSTORED_EVENTS:
             return
         size = len(json.dumps(data))
-        if event not in ENDING_EVENTS and (len(self.events) >= MAX_EVENTS or self._bytes + size > MAX_EVENT_BYTES):
+        if event not in ALWAYS_STORED and (len(self.events) >= MAX_EVENTS or self._bytes + size > MAX_EVENT_BYTES):
             self.truncated = True
             return
         self._bytes += size
@@ -147,6 +151,11 @@ def live_in(agent_id: str, chat_id: str | None = None) -> list[LiveTurn]:
     """Live turns of an agent, or of one of its chats, oldest first."""
     found = [t for t in _live.values() if t.agent_id == agent_id and (chat_id is None or t.chat_id == chat_id)]
     return sorted(found, key=lambda t: t.started_at)
+
+
+def live_for(user_id: str) -> list[LiveTurn]:
+    """Live turns of a user, in any of their agents, oldest first."""
+    return sorted((t for t in _live.values() if t.user_id == user_id), key=lambda t: t.started_at)
 
 
 def is_busy(chat_key: str) -> bool:
@@ -398,6 +407,16 @@ async def _pump(
         _release(turn.user_id)
         if turn.gate:
             turn.gate.close()
+        # The page already has the turn's ending and the chat is free again, so this delays no reply.
+        # Before the side work, so a slow title does not hold the changed files back.
+        row = None
+        if turn.signals is not None:
+            try:
+                row = await _signals_row(turn, snapshot, diff, hold_back)
+                if changed := row["agent_changed"]:
+                    _publish(turn, message("changed", _changed(changed, turn.overlapped)))
+            except Exception:
+                logger.warning("Could not record the turn's signals", exc_info=True)
         # Side work still running reports before the turn closes, so its event can come after done.
         try:
             await asyncio.gather(*turn.side)
@@ -418,20 +437,20 @@ async def _pump(
                 if rows := meter.rows(turn.user_id, turn.agent_id, turn.chat_id, turn.id, credential_id, turn.ended_at):
                     writer.put(lambda db: ledger.add_rows(db, rows))
             _log_end(turn)
-            if turn.signals is not None:
-                # After every page has been told the turn ended, so the probes and diffs delay nobody;
-                # queued before the end, so the record is stored by the time the turn stops showing as running.
-                try:
-                    row = await _signals_row(turn, snapshot, diff, hold_back)
-                    writer.put(lambda db: signal_rows.add(db, row))
-                except Exception:
-                    logger.warning("Could not record the turn's signals", exc_info=True)
+            if row is not None:
+                # Queued before the end, so the record is stored by the time the turn leaves memory.
+                writer.put(lambda db: signal_rows.add(db, row))
             status, usage, truncated, at = turn.status, turn.usage, turn.truncated, turn.ended_at
             writer.put(lambda db: chats.end_turn(db, turn.id, status, usage, truncated, at), then=lambda: _live.pop(turn.id, None))
             if quiet := get_settings().review_quiet_seconds:
                 # The chat's review waits for it to go quiet; each turn pushes it back.
                 due = at + timedelta(seconds=quiet)
                 writer.put(lambda db: learning.mark_due(db, turn.agent_id, turn.chat_id, turn.id, due, at))
+
+
+def _changed(files: list[dict], overlapped: bool) -> dict:
+    shown = [{"path": f["path"], "status": f["status"], "added": f.get("added"), "removed": f.get("removed")} for f in files[:MAX_CHANGED_SHOWN]]
+    return {"files": shown, "total": len(files), "overlapped": overlapped}
 
 
 async def _signals_row(

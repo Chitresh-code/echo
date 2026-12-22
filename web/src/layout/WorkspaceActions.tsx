@@ -61,7 +61,7 @@ export function DeleteDialog({ agent, onClose, onDeleted }: { agent: Agent; onCl
       <DialogTitle>Delete {agent.name}?</DialogTitle>
       <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
         {error && <Alert severity="error">{error}</Alert>}
-        <Typography color="text.secondary">Its files, skills, notes and chats are removed for good. This cannot be undone.</Typography>
+        <Typography color="textSecondary">Its files, skills, notes and chats are removed for good. This cannot be undone.</Typography>
       </DialogContent>
       <DialogActions sx={{ px: 3, pb: 2 }}>
         <Button onClick={onClose}>Cancel</Button>

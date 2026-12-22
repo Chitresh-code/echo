@@ -106,6 +106,20 @@ test('an empty box, a running turn or a disabled box does not send', async () =>
   expect(box().getAttribute('contenteditable')).toBe('false')
 })
 
+test('text typed while a new chat gets its id moves with it, and chats keep separate drafts', async () => {
+  await render({ draftKey: 'w1' })
+  await type('and then this')
+  await render({ draftKey: 'w1/c1' })
+  expect(editor().getMarkdown()).toBe('and then this')
+  expect(sessionStorage.getItem('echo.draft.w1')).toBeNull()
+  expect(sessionStorage.getItem('echo.draft.w1/c1')).toBe('and then this')
+  // Another chat opens its own box, as the page does.
+  await render({ key: 'c2', draftKey: 'w1/c2' } as never)
+  expect(editor().isEmpty).toBe(true)
+  await render({ key: 'c1', draftKey: 'w1/c1' } as never)
+  expect(editor().getMarkdown()).toBe('and then this')
+})
+
 test('over the limit it says so and keeps the text', async () => {
   await render()
   await act(async () => {

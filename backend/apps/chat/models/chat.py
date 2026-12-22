@@ -36,6 +36,18 @@ class ChatList(BaseModel):
     more: bool
 
 
+class UserChat(ChatSummary):
+    agent_id: str
+    # Whether its running turn waits for you to answer an approval.
+    waiting: bool
+
+
+class UserChats(BaseModel):
+    chats: list[UserChat]
+    # Whether older chats follow; ask again with `before` set to the last one's `<agent_id>.<id>`.
+    more: bool
+
+
 class TurnEvent(BaseModel):
     event: str
     data: dict

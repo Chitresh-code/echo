@@ -142,6 +142,107 @@ def test_chats_page_newest_first(client, user, fake_runner):
     assert [c["title"] for c in rest["chats"]] == ["chat 1", "chat 0"] and not rest["more"]
 
 
+def fill_chats(client, rows):
+    from apps.chat.repositories import chats
+
+    async def fill(db):
+        for agent_id, chat_id, title, at in rows:
+            await chats.seen(db, agent_id, chat_id, title, at)
+
+    client.app.state.chat_writer.put(fill)
+    client.portal.call(lambda: asyncio.wait_for(client.app.state.chat_writer._queue.join(), 5))
+
+
+def rename(client, user, agent_id, name):
+    assert client.patch(f"/api/agents/{agent_id}", json={"name": name}).status_code == 200
+
+
+AT = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+def test_all_chats_page_across_agents_without_losing_equal_times_or_ids(client, user, fake_runner, monkeypatch):
+    from apps.chat.services import chat_service
+
+    monkeypatch.setattr(chat_service, "CHATS_PAGE", 2)
+    own(client, user, WS)
+    own(client, user, OTHER)
+    # The same chat id in both agents and all but one at the same moment.
+    fill_chats(client, [(a, c, "t", AT) for a in (WS, OTHER) for c in (CHAT, "c" * 32)] + [(WS, "e" * 32, "newest", AT + timedelta(minutes=1))])
+    seen, before = [], None
+    while True:
+        page = data(client.get("/api/chats", params={"before": before} if before else {}))
+        seen += [(c["agent_id"], c["id"]) for c in page["chats"]]
+        if not page["more"]:
+            break
+        before = ".".join(seen[-1])
+    assert seen == [(WS, "e" * 32), (OTHER, "c" * 32), (OTHER, CHAT), (WS, "c" * 32), (WS, CHAT)]
+
+
+def test_all_chats_never_shows_or_confirms_someone_elses(client, user, fake_runner):
+    from tests.helpers.turns import busy
+
+    stranger_cookies = dict(client.cookies)
+    stranger = sign_in_as(client, "bob")
+    own(client, stranger, OTHER)
+    fill_chats(client, [(OTHER, CHAT, "secret plan", AT)])
+    assert [c["id"] for c in data(client.get("/api/chats"))["chats"]] == [CHAT]
+    client.cookies.clear()
+    client.cookies.update(stranger_cookies)
+    with busy(OTHER, "c" * 32, stranger):
+        assert data(client.get("/api/chats"))["chats"] == []
+    assert data(client.get("/api/chats?q=secret"))["chats"] == []
+    # Theirs and one that was never there answer the same.
+    refused = [client.get(f"/api/chats?before={a}.{CHAT}") for a in (OTHER, "9" * 32)]
+    assert [(r.status_code, r.json()["error"]["code"]) for r in refused] == [(404, "chat_not_found")] * 2
+    assert client.get(f"/api/agents/{OTHER}/chats/{CHAT}/usage").status_code == 404
+
+
+@pytest.mark.parametrize("cursor", ["x", CHAT, f"{WS}.", f"{WS}.{CHAT}.", f"{WS}/{CHAT}"])
+def test_a_malformed_cursor_is_refused(client, user, cursor):
+    assert client.get("/api/chats", params={"before": cursor}).status_code in (400, 422)
+
+
+def test_search_matches_titles_and_agent_names_literally(client, user, fake_runner):
+    own(client, user, WS)
+    own(client, user, OTHER)
+    rename(client, user, OTHER, "Team portal")
+    fill_chats(client, [(WS, CHAT, "Raise prices 10%", AT), (WS, "c" * 32, "Rename snake_case", AT), (OTHER, "e" * 32, "Fix login", AT)])
+    found = lambda q: [c["title"] for c in data(client.get("/api/chats", params={"q": q}))["chats"]]
+    assert found("LOGIN") == found("portal") == ["Fix login"]
+    assert found("%") == ["Raise prices 10%"] and found("_") == ["Rename snake_case"]
+    assert found("nothing like it") == [] and len(found("  ")) == 3
+
+
+def test_all_chats_shows_what_is_running_and_waiting(client, user, fake_runner):
+    from tests.helpers.turns import busy
+
+    own(client, user, WS)
+    fill_chats(client, [(WS, CHAT, "older", AT)])
+    state = lambda: [(c["title"], c["running"], c["waiting"]) for c in data(client.get("/api/chats"))["chats"]]
+    with busy(WS, "c" * 32, user) as live:
+        # Not written yet, so it comes from memory.
+        assert state() == [("hi", True, False), ("older", False, False)]
+        live.gate = type("Gate", (), {"waiting": True})()
+        assert state()[0] == ("hi", True, True)
+        live.status = "done"
+        assert state()[0] == ("hi", False, False)
+
+
+def test_a_chats_usage_counts_its_turns_and_not_its_reviews(client, user, fake_runner):
+    from tests.usage.test_usage_api import add
+
+    own(client, user, WS)
+    url = f"{BASE}/{'c' * 32}/usage"
+    assert set(data(client.get(url)).values()) == {0}
+    add(client, user, AT, turn="t1", cost=100, tokens=10)
+    add(client, user, AT, turn="t1", cost=None, tokens=7)
+    add(client, user, AT, turn="t2", cost=50, tokens=5)
+    add(client, user, AT, turn="r1", cost=999, kind="review")
+    add(client, user, AT, agent=OTHER, cost=999)
+    got = data(client.get(url))
+    assert (got["cost_micros"], got["input_tokens"], got["turns"], got["unpriced_tokens"]) == (150, 22, 2, 7)
+
+
 async def test_the_writer_retries_a_locked_database_in_order(monkeypatch):
     real_sleep = asyncio.sleep
     waits = []

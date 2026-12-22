@@ -1,39 +1,30 @@
-import AccountTree from '@mui/icons-material/AccountTree'
 import AutoStories from '@mui/icons-material/AutoStories'
-import CheckCircleOutline from '@mui/icons-material/CheckCircleOutlineOutlined'
-import ChevronRight from '@mui/icons-material/ChevronRight'
-import ErrorOutlined from '@mui/icons-material/ErrorOutlined'
-import ExpandMore from '@mui/icons-material/ExpandMore'
-import RadioButtonUnchecked from '@mui/icons-material/RadioButtonUnchecked'
-import Terminal from '@mui/icons-material/Terminal'
-import { Alert, Box, Button, ButtonBase, CircularProgress, Link, Typography } from '@mui/material'
+import { Alert, Box, Button, CircularProgress, Link, Typography } from '@mui/material'
+import { keyframes } from '@mui/material/styles'
 import { useEffect, useRef, useState } from 'react'
 import { api, ApiError, errorText } from '../api/client'
-import { streamTurn, type HeldBack, type PlanItem, type Remembered, type TurnEvent } from '../api/stream'
+import { streamTurn, type Changed, type HeldBack, type Remembered, type TurnEvent } from '../api/stream'
 import type { Agent, Usage } from '../api/types'
-import { compact, money } from '../format'
+import { compact, duration, money } from '../format'
 import { MONO } from '../theme'
 import type { Command } from '../composer/commands'
-import { Composer, writeDraft } from '../composer/Composer'
-import { ApprovalCard, type ApprovalPart } from './ApprovalCard'
+import { Composer, readDraft, writeDraft } from '../composer/Composer'
+import { ChangedFiles } from './ChangedFiles'
 import { Markdown } from './Markdown'
+import { Steps, type DelegatePart, type Part, type ToolPart } from './Steps'
 import { SettingsLabel } from '../composer/SettingsLabel'
 import { useModelChoice } from './modelChoice'
 import { useApprovalMode } from './workspaceCommands'
 import { chatsUrl, chatUrl, INTERRUPTED, seconds, TRUNCATED, turnUrl, type ChatDetail, type StoredTurn } from './chats'
 
-// ok is missing until the call's result arrives.
-type ToolPart = { kind: 'tool'; id: string; name: string; skill?: string; detail?: string; ok?: boolean }
-// A subagent, in place of the subagent call that started it.
-type DelegatePart = { kind: 'delegate'; id: string; task: string; tools: ToolPart[]; ok?: boolean }
-// An MCP server the turn could not use: the reason the agent was given, and for the user only, what the server said.
-type UnavailablePart = { kind: 'unavailable'; server: string; reason: string; detail: string }
-type Part = { kind: 'text'; text: string } | ToolPart | DelegatePart | { kind: 'plan'; items: PlanItem[] } | ApprovalPart | UnavailablePart
 type Message =
   | { role: 'user'; text: string }
   | {
       role: 'agent'
+      /** Its turn, once started: what a turn sends after its end can arrive when a newer message is on screen. */
+      turn?: string
       parts: Part[]
+      changed?: Changed
       usage?: Usage
       learned?: string[]
       remembered?: Remembered[]
@@ -121,6 +112,8 @@ export function apply(message: AgentMessage, event: TurnEvent): AgentMessage {
       return { ...message, error: event.data.request_id ? `${event.data.message} (request ${event.data.request_id})` : event.data.message }
     case 'stopped':
       return { ...message, stopped: true }
+    case 'changed':
+      return { ...message, changed: event.data }
     case 'turn':
     case 'title':
       return message
@@ -130,7 +123,7 @@ export function apply(message: AgentMessage, event: TurnEvent): AgentMessage {
 /** A stored chat as messages, rebuilt from each turn's events the same way they were shown live. */
 export function fromTurns(turns: StoredTurn[]): Message[] {
   return turns.flatMap((turn): Message[] => {
-    const agent = turn.events.reduce(apply, { role: 'agent', parts: [] } as AgentMessage)
+    const agent = turn.events.reduce(apply, { role: 'agent', turn: turn.id, parts: [] } as AgentMessage)
     return [
       { role: 'user', text: turn.prompt },
       {
@@ -145,99 +138,16 @@ export function fromTurns(turns: StoredTurn[]): Message[] {
   })
 }
 
-const rowSx = { display: 'flex', alignItems: 'center', gap: 1, px: 1.25, py: 0.75, border: 1, borderColor: 'divider', borderRadius: '8px', bgcolor: 'background.default', fontSize: 12, minWidth: 0 } as const
-const ellipsis = { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 } as const
+const pulse = keyframes`50% { opacity: .35 }`
 
-function ToolRow({ tool }: { tool: ToolPart }) {
-  const failed = tool.ok === false
-  return (
-    <Box sx={{ ...rowSx, ...(failed && { borderColor: 'error.main' }) }}>
-      {failed ? (
-        <ErrorOutlined aria-label="Failed" sx={{ fontSize: 14, color: 'error.main' }} />
-      ) : tool.skill !== undefined ? (
-        <AutoStories sx={{ fontSize: 14, color: 'primary.main' }} />
-      ) : (
-        <Terminal sx={{ fontSize: 14, color: 'text.secondary' }} />
-      )}
-      <Box component="span" sx={{ fontFamily: MONO, color: 'text.secondary', fontWeight: 600, flexShrink: 0 }}>{tool.name}</Box>
-      {tool.skill ? (
-        <Box component="span" sx={{ color: 'text.secondary', ...ellipsis }}>used {tool.skill}</Box>
-      ) : (
-        tool.detail && <Box component="span" title={tool.detail} sx={{ fontFamily: MONO, color: 'text.secondary', ...ellipsis }}>{tool.detail}</Box>
-      )}
-    </Box>
-  )
-}
-
-function DelegateBlock({ part, running }: { part: DelegatePart; running: boolean }) {
-  const [open, setOpen] = useState(true)
-  const status =
-    part.ok === true ? (
-      <CheckCircleOutline aria-label="Finished" sx={{ fontSize: 14, color: 'success.main' }} />
-    ) : part.ok === false ? (
-      <ErrorOutlined aria-label="Failed" sx={{ fontSize: 14, color: 'error.main' }} />
-    ) : running ? (
-      <CircularProgress aria-label="Running" size={12} />
-    ) : null
-  return (
-    <Box sx={{ border: 1, borderColor: part.ok === false ? 'error.main' : 'divider', borderRadius: '8px', fontSize: 12 }}>
-      <ButtonBase onClick={() => setOpen(!open)} aria-expanded={open} sx={{ display: 'flex', alignItems: 'center', gap: 1, width: '100%', px: 1.25, py: 0.75, justifyContent: 'flex-start', textAlign: 'left', borderRadius: '8px' }}>
-        {open ? <ExpandMore sx={{ fontSize: 16 }} /> : <ChevronRight sx={{ fontSize: 16 }} />}
-        <AccountTree sx={{ fontSize: 14, color: 'primary.main' }} />
-        <Box component="span" sx={{ fontWeight: 600, flexShrink: 0 }}>Subagent</Box>
-        <Box component="span" title={part.task} sx={{ color: 'text.secondary', flexGrow: 1, ...ellipsis }}>{part.task}</Box>
-        {status}
-      </ButtonBase>
-      {open && part.tools.length > 0 && (
-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.75, pl: 3.5, pr: 1.25, pb: 1 }}>
-          {part.tools.map((t) => (
-            <ToolRow key={t.id} tool={t} />
-          ))}
-        </Box>
-      )}
-    </Box>
-  )
-}
-
-/** A server the agent went without this turn, and why; the server's own output folds out when it left some. */
-function Unavailable({ part }: { part: UnavailablePart }) {
-  return (
-    <Box sx={{ px: 1.25, py: 0.75, borderRadius: '8px', border: 1, borderColor: 'divider', fontSize: 13 }}>
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.75 }}>
-        <ErrorOutlined sx={{ fontSize: 15, color: 'warning.main' }} />
-        <span>
-          <Box component="span" sx={{ fontFamily: MONO, fontSize: 12 }}>{part.server}</Box> was not available: {part.reason}.
-        </span>
-      </Box>
-      {part.detail && (
-        <Box component="details" sx={{ mt: 0.5, '& summary': { cursor: 'pointer', color: 'text.secondary', fontSize: 12 } }}>
-          <summary>What the server said</summary>
-          <Box component="pre" sx={{ m: 0, mt: 0.5, p: 1, borderRadius: '6px', bgcolor: 'var(--raised)', fontFamily: MONO, fontSize: 12, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', maxHeight: 200, overflowY: 'auto' }}>
-            {part.detail}
-          </Box>
-        </Box>
-      )}
-    </Box>
-  )
-}
-
-function Plan({ items }: { items: PlanItem[] }) {
-  return (
-    <Box component="ul" aria-label="Plan" sx={{ m: 0, px: 1.25, py: 1, listStyle: 'none', border: 1, borderColor: 'divider', borderRadius: '8px', fontSize: 13, display: 'flex', flexDirection: 'column', gap: 0.5 }}>
-      {items.map((item, i) => (
-        <Box component="li" key={i} sx={{ display: 'flex', alignItems: 'flex-start', gap: 1 }}>
-          {item.status === 'completed' ? (
-            <CheckCircleOutline aria-label="Done" sx={{ fontSize: 16, mt: '2px', color: 'success.main' }} />
-          ) : item.status === 'in_progress' ? (
-            <ChevronRight aria-label="In progress" sx={{ fontSize: 16, mt: '2px', color: 'primary.main' }} />
-          ) : (
-            <RadioButtonUnchecked aria-label="To do" sx={{ fontSize: 16, mt: '2px', color: 'text.secondary' }} />
-          )}
-          <Box component="span" sx={{ color: item.status === 'completed' ? 'text.secondary' : 'text.primary', fontWeight: item.status === 'in_progress' ? 600 : 400 }}>{item.text}</Box>
-        </Box>
-      ))}
-    </Box>
-  )
+/** How long the turn has run. Hidden from screen readers, which would read out every second. */
+function Elapsed({ since }: { since: number }) {
+  const [now, setNow] = useState(Date.now)
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  return <span aria-hidden>{duration(Math.max(0, Math.round((now - since) / 1000)))}</span>
 }
 
 type Props = {
@@ -256,7 +166,10 @@ type Props = {
   onTurnStart: () => void
   onTurnDone: () => void
   onTitle: (name: string) => void
-  onOpen: (path: string) => void
+  /** A stored chat was read: its own title, which the list of recent chats may not have. */
+  onLoaded: (title: string) => void
+  /** `diff` when it is opened to see what changed. */
+  onOpen: (path: string, diff?: boolean) => void
   /** `/mcp`, whose state the workspace shares with its Name and purpose dialog. */
   mcp?: Command
 }
@@ -271,12 +184,13 @@ const wait = (ms: number, signal: AbortSignal) =>
     signal.addEventListener('abort', () => (clearTimeout(timer), done()), { once: true })
   })
 
-export function Chat({ agentId, agent, onAgent, chatId: openedId, initial, onChatId, onMissing, onTurnStart, onTurnDone, onTitle, onOpen, mcp }: Props) {
+export function Chat({ agentId, agent, onAgent, chatId: openedId, initial, onChatId, onMissing, onTurnStart, onTurnDone, onTitle, onLoaded, onOpen, mcp }: Props) {
   const [messages, setMessages] = useState<Message[]>([])
   const [loading, setLoading] = useState<'loading' | string | null>(openedId ? 'loading' : null)
   const [more, setMore] = useState(false)
   const [loadingEarlier, setLoadingEarlier] = useState(false)
   const [running, setRunning] = useState(false)
+  const [startedAt, setStartedAt] = useState(0)
   const [reconnecting, setReconnecting] = useState(false)
   const [notice, setNotice] = useState('')
   // Bumped to reopen the message box on a draft written for it.
@@ -297,18 +211,13 @@ export function Chat({ agentId, agent, onAgent, chatId: openedId, initial, onCha
     end.current?.scrollIntoView({ block: 'end' })
   }, [messages])
 
-  const updateLast = (change: (m: AgentMessage) => Message) =>
-    setMessages((all) => {
-      const last = all.at(-1)
-      return last?.role === 'agent' ? [...all.slice(0, -1), change(last)] : all
-    })
-
   async function load(signal: AbortSignal) {
     if (!chatId.current) return
     setLoading('loading')
     try {
       const chat = await api<ChatDetail>(chatUrl(agentId, chatId.current), { signal })
       setMessages(fromTurns(chat.turns))
+      onLoaded(chat.title)
       setMore(chat.more)
       firstTurnId.current = chat.turns[0]?.id ?? null
       setLoading(null)
@@ -355,11 +264,18 @@ export function Chat({ agentId, agent, onAgent, chatId: openedId, initial, onCha
     let begun = !started
     let ended = false
     let attempt = 0
+    // Null until a new turn has started: its message is then the last one, and has no turn yet.
+    let mine = first ? null : turnId.current
+    const update = (change: (m: AgentMessage) => AgentMessage) => {
+      const id = mine
+      setMessages((all) => all.map((m, i) => (m.role === 'agent' && (id ? m.turn === id : i === all.length - 1) ? change(m) : m)))
+    }
+    setStartedAt(startedAt)
     setRunning(true)
     const finish = () => {
       if (ended) return
       ended = true
-      updateLast((m) => ({ ...m, seconds: m.seconds ?? Math.round((Date.now() - startedAt) / 1000) }))
+      update((m) => ({ ...m, seconds: m.seconds ?? Math.round((Date.now() - startedAt) / 1000) }))
       setRunning(false)
       setReconnecting(false)
       // The agent may have changed files, so the explorer and open files catch up.
@@ -371,11 +287,14 @@ export function Chat({ agentId, agent, onAgent, chatId: openedId, initial, onCha
         first = null
         for await (const event of events) {
           if (event.event === 'turn') {
-            turnId.current = event.data.id
+            const id = event.data.id
+            turnId.current = id
             // A rejoin replays the turn from its start, so the message is rebuilt from nothing.
-            if (begun) updateLast(() => ({ role: 'agent', parts: [] }))
+            if (begun) update(() => ({ role: 'agent', turn: id, parts: [] }))
             else {
               begun = true
+              setMessages((all) => all.map((m, i) => (i === all.length - 1 && m.role === 'agent' ? { ...m, turn: id } : m)))
+              mine = id
               started!(true)
               onTurnStart()
               if (chatId.current && !openedId) onChatId(chatId.current)
@@ -383,7 +302,7 @@ export function Chat({ agentId, agent, onAgent, chatId: openedId, initial, onCha
             attempt = 0
             setReconnecting(false)
           } else if (event.event === 'title') onTitle(event.data.name)
-          else updateLast((m) => apply(m, event))
+          else update((m) => apply(m, event))
           if (event.event === 'done' || event.event === 'error' || event.event === 'stopped') finish()
         }
         if (ended || signal.aborted) return
@@ -392,7 +311,7 @@ export function Chat({ agentId, agent, onAgent, chatId: openedId, initial, onCha
         const chat = await api<ChatDetail>(chatUrl(agentId, chatId.current!), { signal })
         const turn = chat.turns.find((t) => t.id === turnId.current)
         if (turn?.status !== 'running') {
-          updateLast((m) => ({ ...m, error: m.error ?? (turn?.status === 'interrupted' || !turn ? INTERRUPTED : undefined), stopped: m.stopped || turn?.status === 'stopped' }))
+          update((m) => ({ ...m, error: m.error ?? (turn?.status === 'interrupted' || !turn ? INTERRUPTED : undefined), stopped: m.stopped || turn?.status === 'stopped' }))
           finish()
           return
         }
@@ -412,10 +331,12 @@ export function Chat({ agentId, agent, onAgent, chatId: openedId, initial, onCha
           return
         }
         if (e instanceof ApiError && e.status === 404) {
-          updateLast((m) => ({ ...m, error: 'This chat was deleted while the turn ran.' }))
+          update((m) => ({ ...m, error: 'This chat was deleted while the turn ran.' }))
           finish()
           return
         }
+        // Only what comes after the reply was lost, and that is stored with the turn.
+        if (ended) return
         setReconnecting(true)
       }
       await wait(RETRY_MS[Math.min(attempt++, RETRY_MS.length - 1)], signal)
@@ -458,14 +379,15 @@ export function Chat({ agentId, agent, onAgent, chatId: openedId, initial, onCha
     }
   }
 
-  // The message typed on the home page, sent once the keys are known. It waits as this
-  // workspace's draft until then, so a reload before it is sent keeps it in the box.
+  // The message typed on the home page, sent once the keys are known. A refused one goes in the box.
   useEffect(() => {
     if (!initial || sentInitial.current || models.keys === null) return
     sentInitial.current = true
     send(initial).then((ok) => {
-      writeDraft(agentId, ok ? '' : initial)
-      if (!ok) setBoxKey((k) => k + 1)
+      if (ok) return
+      // In a workspace that was already there, a new chat may have had unsent text of its own.
+      writeDraft(agentId, [initial, readDraft(agentId)].filter(Boolean).join('\n\n'))
+      setBoxKey((k) => k + 1)
     })
     // send reads the latest state when called; this runs once, when the keys arrive.
   }, [initial, models.keys])
@@ -484,7 +406,7 @@ export function Chat({ agentId, agent, onAgent, chatId: openedId, initial, onCha
             </Alert>
           ) : (
             messages.length === 0 && (
-              <Typography color="text.secondary" sx={{ m: 'auto', textAlign: 'center', maxWidth: 360 }}>
+              <Typography color="textSecondary" sx={{ m: 'auto', textAlign: 'center', maxWidth: 360 }}>
                 Give the agent a task and correct it where needed. What it learns stays with this workspace.
               </Typography>
             )
@@ -501,21 +423,8 @@ export function Chat({ agentId, agent, onAgent, chatId: openedId, initial, onCha
               </Box>
             ) : (
               <Box key={i} sx={{ display: 'flex', flexDirection: 'column', gap: 1 }}>
-                {m.parts.map((p, j) =>
-                  p.kind === 'text' ? (
-                    <Markdown key={j} text={p.text} />
-                  ) : p.kind === 'tool' ? (
-                    <ToolRow key={p.id} tool={p} />
-                  ) : p.kind === 'approval' ? (
-                    <ApprovalCard key={p.id} agentId={agentId} part={p} live={i === messages.length - 1 && running} />
-                  ) : p.kind === 'unavailable' ? (
-                    <Unavailable key={`mcp-${p.server}`} part={p} />
-                  ) : p.kind === 'delegate' ? (
-                    <DelegateBlock key={p.id} part={p} running={i === messages.length - 1 && !!running} />
-                  ) : (
-                    <Plan key="plan" items={p.items} />
-                  ),
-                )}
+                <Steps agentId={agentId} parts={m.parts} live={i === messages.length - 1 && running} seconds={m.seconds} />
+                {m.changed && <ChangedFiles changed={m.changed} onOpen={(path) => onOpen(path, true)} />}
                 {learnedItems(m).length > 0 && (
                   <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 0.75, px: 1.25, py: 0.75, borderRadius: '8px', bgcolor: 'var(--accentSoft)', fontSize: 12 }}>
                     <AutoStories sx={{ fontSize: 14, color: 'primary.main' }} />
@@ -532,33 +441,35 @@ export function Chat({ agentId, agent, onAgent, chatId: openedId, initial, onCha
                   </Box>
                 )}
                 {m.heldBack?.map((h) => (
-                  <Typography key={h.path} role="note" color="text.secondary" sx={{ fontSize: 12 }}>
+                  <Typography key={h.path} role="note" color="textSecondary" sx={{ fontSize: 12 }}>
                     {h.restored
                       ? `Put back ${h.path}: the agent changed it without being asked. Its version is kept with this turn.`
                       : `The agent changed ${h.path} without being asked, and Echo could not put it back. Check the file before the next turn.`}
                   </Typography>
                 ))}
                 {i === messages.length - 1 && running && (
-                  <Typography role="status" color="text.secondary" sx={{ fontSize: 12 }}>
-                    {reconnecting
+                  <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, fontSize: 12.5, color: 'text.secondary' }}>
+                    <Box component="span" aria-hidden sx={{ width: 7, height: 7, flexShrink: 0, borderRadius: '50%', bgcolor: reconnecting || m.parts.some((p) => p.kind === 'approval' && !p.decision) ? 'warning.main' : 'primary.main', animation: `${pulse} 1.6s ease-in-out infinite`, '@media (prefers-reduced-motion: reduce)': { animation: 'none' } }} />
+                    <span role="status">{reconnecting
                       ? 'Connection lost. Reconnecting… The agent keeps working meanwhile.'
                       : m.parts.some((p) => p.kind === 'approval' && !p.decision)
                         ? 'Waiting for your approval…'
-                        : 'Working…'}
-                  </Typography>
+                        : 'Working…'}</span>
+                    <Elapsed since={startedAt} />
+                  </Box>
                 )}
-                {m.truncated && <Typography color="text.secondary" sx={{ fontSize: 12 }}>{TRUNCATED}</Typography>}
+                {m.truncated && <Typography color="textSecondary" sx={{ fontSize: 12 }}>{TRUNCATED}</Typography>}
                 {m.error && <Alert severity="error" sx={{ fontSize: 13 }}>{m.error}</Alert>}
                 {m.stopped && (
-                  <Typography color="text.secondary" sx={{ fontSize: 12 }}>
+                  <Typography color="textSecondary" sx={{ fontSize: 12 }}>
                     Stopped. What the agent already changed stays in its files.
                   </Typography>
                 )}
                 {(m.usage || m.seconds !== undefined) && !(i === messages.length - 1 && running) && (
-                  <Typography color="text.secondary" sx={{ fontSize: 12 }}>
+                  <Typography color="textSecondary" sx={{ fontSize: 12 }}>
                     {m.usage && `${compact(m.usage.inputTokens + m.usage.cacheReadInputTokens + m.usage.cacheWriteInputTokens)} in · ${compact(m.usage.outputTokens)} out · `}
                     {m.usage?.costMicros != null && !m.usage.unpriced && `${money(m.usage.costMicros)} · `}
-                    {m.seconds} s
+                    {m.seconds !== undefined && duration(m.seconds)}
                   </Typography>
                 )}
               </Box>
@@ -572,7 +483,7 @@ export function Chat({ agentId, agent, onAgent, chatId: openedId, initial, onCha
         {notice && <Alert severity="error" onClose={() => setNotice('')}>{notice}</Alert>}
         <Composer
           key={boxKey}
-          draftKey={agentId}
+          draftKey={openedId ? `${agentId}/${openedId}` : agentId}
           autoFocus={!initial}
           busy={running}
           disabled={models.keys?.length === 0}

@@ -22,6 +22,9 @@ class Change(BaseModel):
     path: str
     # git's letter: A added, M modified, D deleted, T type changed.
     status: str
+    # Lines; null for a binary file, and for a turn recorded before they were counted.
+    added: int | None = None
+    removed: int | None = None
     # For a change made between turns: whether the agent changed this file in the turn before.
     agent_file: bool | None = None
 

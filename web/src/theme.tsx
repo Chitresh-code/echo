@@ -7,14 +7,14 @@ export type Mode = 'dark' | 'light'
 // :root below) where the palette has no matching slot, such as the diff colors.
 export const TOKENS = {
   dark: {
-    bg: '#0E1012', panel: '#15181B', raised: '#1F2328', border: '#2A2F35', text: '#E6E8EA', muted: '#9AA1A9',
+    bg: '#0E1012', side: '#0A0C0D', panel: '#15181B', raised: '#1F2328', border: '#2A2F35', text: '#E6E8EA', muted: '#9AA1A9',
     accent: '#2DD4BF', onAccent: '#062925', accentSoft: 'rgba(45,212,191,0.12)', add: 'rgba(74,222,128,0.12)',
     addText: '#86EFAC', del: 'rgba(248,113,113,0.13)', delText: '#FCA5A5', warn: '#FBBF24',
   },
   light: {
-    bg: '#F6F7F8', panel: '#FFFFFF', raised: '#EEF0F2', border: '#D9DDE1', text: '#14171A', muted: '#555D66',
+    bg: '#FFFFFF', side: '#F6F7F8', panel: '#F6F7F8', raised: '#E9ECEE', border: '#D9DDE1', text: '#14171A', muted: '#555D66',
     accent: '#0F766E', onAccent: '#FFFFFF', accentSoft: 'rgba(15,118,110,0.10)', add: 'rgba(22,163,74,0.10)',
-    addText: '#166534', del: 'rgba(220,38,38,0.09)', delText: '#991B1B', warn: '#A16207',
+    addText: '#166534', del: 'rgba(220,38,38,0.09)', delText: '#991B1B', warn: '#8A5A00',
   },
 } as const
 
@@ -23,6 +23,8 @@ const STORED = 'echo.theme'
 
 function build(mode: Mode) {
   const t = TOKENS[mode]
+  // Dialogs and menus lie over the page, so in light mode they are white rather than the panels' grey.
+  const over = mode === 'light' ? t.bg : t.panel
   return createTheme({
     palette: {
       mode,
@@ -47,7 +49,8 @@ function build(mode: Mode) {
           root: { backgroundColor: t.bg, '& .MuiOutlinedInput-notchedOutline': { borderColor: t.border } },
         },
       },
-      MuiDialog: { styleOverrides: { paper: { border: `1px solid ${t.border}`, borderRadius: 12 } } },
+      MuiDialog: { styleOverrides: { paper: { backgroundColor: over, border: `1px solid ${t.border}`, borderRadius: 12 } } },
+      MuiPopover: { styleOverrides: { paper: { backgroundColor: over } } },
       MuiMenu: { styleOverrides: { paper: { border: `1px solid ${t.border}` } } },
       MuiTooltip: { defaultProps: { enterDelay: 400 } },
     },

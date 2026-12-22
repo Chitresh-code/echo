@@ -72,6 +72,12 @@ class Approvals(InterventionHandler):
             _gates.add(self)
 
     @property
+    def waiting(self) -> bool:
+        """Whether a card of this turn waits for the user."""
+        with _lock:
+            return bool(self._waiting)
+
+    @property
     def on_error(self):
         # A broken gate must not let a call through.
         return "deny"

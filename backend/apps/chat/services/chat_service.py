@@ -6,8 +6,9 @@ import shutil
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from apps.agents.repositories import agents
 from apps.agents.services.paths import AGENT_ID, check_agent_id
-from apps.chat.models.chat import ChatDetail, ChatList, ChatSummary, StoredTurn
+from apps.chat.models.chat import ChatDetail, ChatList, ChatSummary, StoredTurn, UserChat, UserChats
 from apps.chat.repositories import chats
 from apps.chat.repositories import signals as signal_rows
 from apps.chat.services import turn_service
@@ -50,6 +51,36 @@ async def list_chats(db: AsyncSession, agent_id: str, before: str | None) -> Cha
                 rows.insert(0, {"id": turn.chat_id, "title": turn.title, "created_at": turn.started_at, "updated_at": turn.started_at})
                 listed.add(turn.chat_id)
     return ChatList(chats=[ChatSummary(**r, running=r["id"] in running) for r in rows], more=more)
+
+
+async def list_all(db: AsyncSession, user_id: str, before: str | None, search: str | None) -> UserChats:
+    cursor = None
+    if before:
+        agent_id, _, chat_id = before.partition(".")
+        if not (AGENT_ID.fullmatch(agent_id) and AGENT_ID.fullmatch(chat_id)):
+            raise AppError(400, "invalid_cursor", "`before` is the last chat's agent id and id, joined by a dot.")
+        # Someone else's chat reads the same as one that does not exist.
+        anchor = await chats.get(db, agent_id, chat_id) if await agents.owns(db, agent_id, user_id) else None
+        if anchor is None:
+            raise _not_found()
+        cursor = (anchor["updated_at"], agent_id, chat_id)
+    rows = await chats.list_for_user(db, user_id, CHATS_PAGE + 1, cursor, search)
+    more, rows = len(rows) > CHATS_PAGE, rows[:CHATS_PAGE]
+    live = turn_service.live_for(user_id)
+    if before is None and not search:
+        # A chat whose first turn has started but whose row is not written yet is still listed.
+        listed = {(r["agent_id"], r["id"]) for r in rows}
+        for turn in live:
+            if (turn.agent_id, turn.chat_id) not in listed:
+                rows.insert(0, {"agent_id": turn.agent_id, "id": turn.chat_id, "title": turn.title, "created_at": turn.started_at, "updated_at": turn.started_at})
+                listed.add((turn.agent_id, turn.chat_id))
+    running = {(t.agent_id, t.chat_id): t for t in live if t.running}
+
+    def shown(row: dict) -> UserChat:
+        turn = running.get((row["agent_id"], row["id"]))
+        return UserChat(**row, running=turn is not None, waiting=bool(turn and turn.gate and turn.gate.waiting))
+
+    return UserChats(chats=[shown(r) for r in rows], more=more)
 
 
 async def chat_detail(db: AsyncSession, agent_id: str, chat_id: str, before: str | None) -> ChatDetail:

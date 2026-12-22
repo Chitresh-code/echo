@@ -64,7 +64,7 @@ export function AgentDialog({ title, submitLabel, initial, onSubmit, onClose, mc
           <Box role="group" aria-labelledby="mcp-servers-label">
             <Typography id="mcp-servers-label" sx={{ fontSize: 13, fontWeight: 500 }}>MCP servers</Typography>
             {mcp.servers.length === 0 ? (
-              <Typography color="text.secondary" sx={{ fontSize: 13, mt: 0.5 }}>
+              <Typography color="textSecondary" sx={{ fontSize: 13, mt: 0.5 }}>
                 You have none yet. <Link component={RouterLink} to="/mcp">Add one in Connectors</Link>.
               </Typography>
             ) : (
@@ -73,7 +73,7 @@ export function AgentDialog({ title, submitLabel, initial, onSubmit, onClose, mc
                   key={s.id}
                   sx={{ display: 'flex' }}
                   control={<Checkbox size="small" checked={servers.includes(s.id)} onChange={(e) => setPicked(e.target.checked ? [...servers, s.id] : servers.filter((id) => id !== s.id))} />}
-                  label={<span>{s.name}{s.status !== 'ok' && <Typography component="span" color="text.secondary" sx={{ fontSize: 12 }}> · needs attention in Connectors</Typography>}</span>}
+                  label={<span>{s.name}{s.status !== 'ok' && <Typography component="span" color="textSecondary" sx={{ fontSize: 12 }}> · needs attention in Connectors</Typography>}</span>}
                 />
               ))
             )}

@@ -69,7 +69,8 @@ def turn(client: httpx.Client, ws: str, chat: str, prompt: str, credential: str,
     if events and events[0][0] == "turn":
         out.setdefault("turns", []).append((chat, events[0][1]["id"]))
     out["tools"] += sum(1 for name, _ in events if name == "tool")
-    last = events[-1] if events else ("error", {"code": "empty_stream"})
+    # What the turn changed and the workspace's title can follow its ending.
+    last = next((e for e in reversed(events) if e[0] in ("done", "error", "stopped")), ("error", {"code": "empty_stream"}))
     if last[0] != "done":
         out["error"] = f"{last[1].get('code')} (request {last[1].get('request_id')})"
         return None

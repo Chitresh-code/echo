@@ -18,7 +18,7 @@ export function SignIn() {
           <Typography component="h1" sx={{ fontSize: 28, lineHeight: 1.2, fontWeight: 600, letterSpacing: '-0.01em' }}>
             The self-improving agent harness
           </Typography>
-          <Typography color="text.secondary" sx={{ fontSize: 15, lineHeight: 1.55 }}>
+          <Typography color="textSecondary" sx={{ fontSize: 15, lineHeight: 1.55 }}>
             Run agents with their own workspace, tools and models. Echo learns from every run and refines its own skills, instructions and memory, so each agent gets better with use.
           </Typography>
         </Box>
@@ -26,7 +26,7 @@ export function SignIn() {
         <Button variant="contained" href="/api/auth/login" startIcon={<Login />} sx={{ minHeight: 44, fontSize: 15 }}>
           Sign in with Microsoft
         </Button>
-        <Typography color="text.secondary" sx={{ pt: 2.5, borderTop: 1, borderColor: 'divider', fontSize: 13, lineHeight: 1.55 }}>
+        <Typography color="textSecondary" sx={{ pt: 2.5, borderTop: 1, borderColor: 'divider', fontSize: 13, lineHeight: 1.55 }}>
           Sign in with your organization's Microsoft account. Access is managed by your administrator.
         </Typography>
       </Box>

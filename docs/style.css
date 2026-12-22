@@ -7,16 +7,16 @@
 @font-face { font-family: "JetBrains Mono"; font-weight: 400; font-display: swap; src: url(fonts/jetbrains-mono-latin-400-normal.woff2) format("woff2"); }
 
 :root {
-  --bg: #F6F7F8;
-  --panel: #FFFFFF;
-  --raised: #EEF0F2;
+  --bg: #FFFFFF;
+  --panel: #F6F7F8;
+  --raised: #E9ECEE;
   --border: #D9DDE1;
   --text: #14171A;
   --muted: #555D66;
   --accent: #0F766E;
   --on-accent: #FFFFFF;
   --accent-soft: rgba(15, 118, 110, 0.10);
-  --warn: #A16207;
+  --warn: #8A5A00;
   --err: #B91C1C;
   --dot: rgba(20, 23, 26, 0.10);
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.06);

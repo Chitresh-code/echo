@@ -2,9 +2,9 @@ import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { ok, refused } from '../test/dom'
-import { useOpenFiles, previewKey } from './files'
 import { usePorts } from './ports'
 import { PreviewFrame } from './PreviewFrame'
+import { PreviewPanel } from './PreviewPanel'
 import { Processes } from './Processes'
 
 let calls: { method: string; url: string }[]
@@ -50,24 +50,22 @@ const flush = () => act(async () => { for (let i = 0; i < 10; i++) await new Pro
 const button = (text: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === text)!
 const click = async (el: Element) => { await act(async () => (el as HTMLElement).click()); await flush() }
 
-// The panel's wiring, without Monaco: the hooks, the Processes list and a line of state.
-let api: { files: ReturnType<typeof useOpenFiles>; ports: ReturnType<typeof usePorts> }
-function Harness({ open = true }: { open?: boolean }) {
-  const files = useOpenFiles('a')
-  const p = usePorts('a', open, files)
-  const [shown, setShown] = useState<number | null>(null)
-  api = { files, ports: p }
+// The page's wiring: the hook, the Processes list and the Preview panel.
+let ports_: ReturnType<typeof usePorts>
+function Harness({ active = true, preview = false }: { active?: boolean; preview?: boolean }) {
+  const p = usePorts('a', active, preview)
+  const [port, setPort] = useState<number | null>(null)
+  ports_ = p
   return (
     <>
-      <output data-tabs={files.previews.join(',')} data-active={files.active ?? ''} data-shown={shown ?? ''} />
-      <Processes agentId="a" ports={p} onShow={(port) => (setShown(port), files.openPreview(port))} />
+      <Processes agentId="a" ports={p} onShow={setPort} />
+      <PreviewPanel agentId="a" ports={p} port={port} onPort={setPort} />
     </>
   )
 }
-const state = () => {
-  const o = host.querySelector('output')!
-  return { tabs: o.dataset.tabs, active: o.dataset.active }
-}
+const load = () => act(async () => { await ports_.load() })
+const tabs = () => [...host.querySelectorAll('[role="tab"]')].map((t) => `${t.textContent}${t.getAttribute('aria-selected') === 'true' ? '*' : ''}`)
+const frames = () => [...host.querySelectorAll('iframe')].map((f) => f.title)
 
 test('shows processes, their state, output and the listening ports', async () => {
   await act(async () => root.render(<Harness />))
@@ -85,42 +83,46 @@ test('shows processes, their state, output and the listening ports', async () =>
   expect(calls[1]).toEqual({ method: 'GET', url: '/api/agents/a/processes' })
 })
 
-test('a listening port opens its tab, and in the background when a file is open', async () => {
-  ports = []
+test('a port that starts listening is news until Preview is opened', async () => {
   await act(async () => root.render(<Harness />))
   await flush()
-  await act(async () => { await api.files.open('a.txt', false) })
-  ports = [3000]
-  await act(async () => { await api.ports.load() })
-  expect(state()).toEqual({ tabs: '3000', active: 'a.txt' })
-  // With nothing open, the new tab is shown.
-  act(() => api.files.close('a.txt'))
-  act(() => api.ports.dismiss(3000))
+  // Already running when first seen.
+  expect(ports_.fresh).toBe(false)
   ports = [3000, 5173]
-  await act(async () => { await api.ports.load() })
-  expect(state()).toEqual({ tabs: '5173', active: previewKey(5173) })
+  await load()
+  expect(ports_.fresh).toBe(true)
+  expect(tabs()).toEqual(['Port 3000*', 'Port 5173'])
+  await act(async () => root.render(<Harness preview />))
+  expect(ports_.fresh).toBe(false)
+  ports = [3000, 5173, 8080]
+  await load()
+  expect(ports_.fresh).toBe(false)
 })
 
-test('a closed preview stays closed until its port stops and listens again', async () => {
-  await act(async () => root.render(<Harness />))
+test('a page keeps its tab while on screen, though its server stopped, and stays loaded behind others', async () => {
+  ports = [3000, 5173]
+  await act(async () => root.render(<Harness preview />))
   await flush()
-  expect(state().tabs).toBe('3000')
-  act(() => api.ports.dismiss(3000))
-  await act(async () => { await api.ports.load() })
-  expect(state().tabs).toBe('')
-  ports = []
-  await act(async () => { await api.ports.load() })
+  expect(frames()).toEqual(['Preview of port 3000'])
+  await click(button('5173'))
+  expect(frames()).toEqual(['Preview of port 3000', 'Preview of port 5173'])
   ports = [3000]
-  await act(async () => { await api.ports.load() })
-  expect(state().tabs).toBe('3000')
-  // The Listening button opens it on demand too.
-  act(() => api.ports.dismiss(3000))
-  await click(button('3000'))
-  expect(state()).toEqual({ tabs: '3000', active: previewKey(3000) })
+  await load()
+  expect(tabs()).toEqual(['Port 3000', 'Port 5173*'])
+  expect(host.textContent).toContain('Nothing is listening on port 5173')
+  await click(button('Port 3000'))
+  expect(tabs()).toEqual(['Port 3000*'])
 })
 
-test('a closed panel does not poll', async () => {
-  await act(async () => root.render(<Harness open={false} />))
+test('with nothing running Preview says how to start something', async () => {
+  ports = []
+  await act(async () => root.render(<Harness preview />))
+  await flush()
+  expect(host.textContent).toContain('Ask the agent to start your app')
+})
+
+test('nothing is asked while no panel needs it', async () => {
+  await act(async () => root.render(<Harness active={false} />))
   await flush()
   expect(calls).toEqual([])
 })

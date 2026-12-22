@@ -195,3 +195,59 @@ async def test_an_overlapped_turn_leaves_agents_md_alone(monkeypatch, fake_runne
     record = await finished(writer, turn)
     assert "held_back" not in next(d for e, d in turn.events if e == "done")
     assert record["held_back"] == {"path": "AGENTS.md", "skipped": "overlapped"}
+
+
+CHANGE = {"path": "a.txt", "status": "M", "added": 2, "removed": 1}
+
+
+async def test_changed_files_follow_the_ending_and_are_stored(monkeypatch, fake_runner):
+    fake_runner.lines = [DONE]
+    writer = Writer(monkeypatch)
+    many = [{**CHANGE, "path": f"f{i}"} for i in range(turn_service.MAX_CHANGED_SHOWN + 5)]
+    turn = begin(writer, "9" * 32, shell_then_done(), snapshot=probes(Probe({}, None, T1), Probe({}, None, T2)), diff=differ({(T1, T2): many}))
+    # Over the size cap, where every other event is dropped.
+    monkeypatch.setattr(turn_service, "MAX_EVENTS", 1)
+    streamed = [e for chunk in [c async for c in turn_service.subscribe(turn)] for e in turn_service.parse(chunk)]
+    assert [e for e, _ in streamed][-2:] == ["done", "changed"]
+    assert streamed[-1][1]["total"] == len(many) and len(streamed[-1][1]["files"]) == turn_service.MAX_CHANGED_SHOWN
+    assert not streamed[-1][1]["overlapped"] and turn.events[-1][0] == "changed" and turn.truncated
+
+
+async def test_a_stopped_turn_says_what_it_changed_and_the_chat_is_free_meanwhile(monkeypatch, fake_runner):
+    fake_runner.lines = [DONE]
+    fake_runner.hold = "sleep 100"
+    writer = Writer(monkeypatch)
+    comparing, go_on = asyncio.Event(), asyncio.Event()
+
+    async def slow(a, b):
+        comparing.set()
+        await go_on.wait()
+        return [CHANGE]
+
+    turn = begin(writer, "a" * 32, shell_then_done("sleep 100"), snapshot=probes(Probe({}, None, T1), Probe({}, None, T2)), diff=slow)
+    await wait_for(lambda: any(r["command"] == "sleep 100" for r in fake_runner.requests))
+    turn_service.stop(turn)
+    await asyncio.wait_for(comparing.wait(), 5)
+    assert turn.events[-1][0] == "stopped" and not turn_service.is_busy(turn.chat_key)
+    go_on.set()
+    await finished(writer, turn)
+    assert turn.events[-1] == ("changed", {"files": [CHANGE], "total": 1, "overlapped": False})
+
+
+async def test_nothing_changed_a_failed_comparison_and_a_restart_send_no_changed(monkeypatch, fake_runner):
+    fake_runner.lines = [DONE]
+    writer = Writer(monkeypatch)
+
+    async def broken(a, b):
+        raise OSError("runner")
+
+    for chat, diff in (("b" * 32, differ({(T1, T2): []})), ("c" * 32, broken)):
+        turn = begin(writer, chat, shell_then_done(), snapshot=probes(Probe({}, None, T1), Probe({}, None, T2)), diff=diff)
+        await finished(writer, turn)
+        assert turn.status == "done" and turn.events[-1][0] == "done"
+    fake_runner.hold = "sleep 100"
+    turn = begin(writer, "d" * 32, shell_then_done("sleep 100"), snapshot=probes(Probe({}, None, T1), Probe({}, None, T2)), diff=differ({(T1, T2): [CHANGE]}))
+    await wait_for(lambda: any(r["command"] == "sleep 100" for r in fake_runner.requests))
+    turn_service.stop(turn, "interrupted")
+    await finished(writer, turn)
+    assert "changed" not in {e for e, _ in turn.events}

@@ -51,7 +51,7 @@ function ToolList({ tools, label }: { tools: McpTool[]; label: string }) {
         <Box component="li" key={t.name} sx={{ fontSize: 13, minWidth: 0 }}>
           <Box component="span" sx={{ fontFamily: MONO, fontSize: 12 }}>{t.name}</Box>
           {t.description && (
-            <Typography color="text.secondary" sx={{ fontSize: 12, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }} title={t.description}>
+            <Typography color="textSecondary" sx={{ fontSize: 12, display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }} title={t.description}>
               {t.description}
             </Typography>
           )}
@@ -93,7 +93,7 @@ function Review({ server, onClose, onAccepted }: { server: McpServer; onClose: (
     <Dialog open onClose={busy ? undefined : onClose} fullWidth maxWidth="sm">
       <DialogTitle>Review {server.name}'s tools</DialogTitle>
       <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-        <Typography color="text.secondary" sx={{ fontSize: 14 }}>
+        <Typography color="textSecondary" sx={{ fontSize: 14 }}>
           The server's tools changed since you last saw them, so agents stopped using it. A tool's description tells the agent what it does, so check that nothing reads like an instruction you would not give.
         </Typography>
         {section('New tools', added)}
@@ -203,7 +203,7 @@ function AddServer({ onClose, onAdded }: { onClose: () => void; onAdded: (s: Mcp
             {auth === 'headers' && <SecretRows label="Headers" rows={headers} onChange={setHeaders} placeholder="Authorization" />}
             {auth === 'oauth' && (
               <>
-                <Typography color="text.secondary" sx={{ fontSize: 13 }}>After adding it, connect it: you sign in at the provider and come back here.</Typography>
+                <Typography color="textSecondary" sx={{ fontSize: 13 }}>After adding it, connect it: you sign in at the provider and come back here.</Typography>
                 <FormControlLabel control={<Checkbox checked={ownClient} onChange={(e) => setOwnClient(e.target.checked)} />} label="I have a client id from the provider" />
                 {ownClient && (
                   <>
@@ -263,7 +263,7 @@ function ReplaceSecrets({ server, onClose, onSaved }: { server: McpServer; onClo
     <Dialog open onClose={busy ? undefined : onClose} fullWidth maxWidth="sm" slotProps={{ paper: { component: 'form', onSubmit: submit, autoComplete: 'off' } as object }}>
       <DialogTitle>Replace {local ? 'variables' : 'headers'} for {server.name}</DialogTitle>
       <DialogContent sx={{ display: 'flex', flexDirection: 'column', gap: 2, pt: '8px !important' }}>
-        <Typography color="text.secondary" sx={{ fontSize: 14 }}>The stored values are never shown. These rows replace all of them.</Typography>
+        <Typography color="textSecondary" sx={{ fontSize: 14 }}>The stored values are never shown. These rows replace all of them.</Typography>
         <SecretRows label={local ? 'Environment variables' : 'Headers'} rows={rows} onChange={setRows} placeholder={local ? 'API_KEY' : 'Authorization'} />
         {error && <Alert severity="error">{error}</Alert>}
       </DialogContent>
@@ -297,10 +297,10 @@ function ServerRow({ server, startOpen, onAction, onReplace, onDelete }: {
             <Box component="span" sx={chip}>{server.kind === 'remote' ? 'Remote' : 'Local'}</Box>
             <Box component="span" sx={{ ...chip, ...(server.status !== 'ok' && { bgcolor: 'var(--accentSoft)', color: 'text.primary' }) }}>{status.text}</Box>
           </Box>
-          <Typography color="text.secondary" noWrap title={where(server)} sx={{ fontSize: 12, mt: 0.25 }}>
+          <Typography color="textSecondary" noWrap title={where(server)} sx={{ fontSize: 12, mt: 0.25 }}>
             <Box component="span" sx={{ fontFamily: MONO }}>{where(server)}</Box>
           </Typography>
-          <Typography color="text.secondary" noWrap sx={{ fontSize: 12 }}>{authText(server)} · Added {ago(server.created_at)}</Typography>
+          <Typography color="textSecondary" noWrap sx={{ fontSize: 12 }}>{authText(server)} · Added {ago(server.created_at)}</Typography>
         </Box>
         {status.action && <Button size="small" variant="contained" onClick={onAction}>{status.action}</Button>}
         <Button size="small" aria-expanded={open} onClick={() => setOpen(!open)} endIcon={<ExpandMore sx={{ transform: open ? 'rotate(180deg)' : 'none', transition: 'transform .15s' }} />} sx={{ fontWeight: 400, color: 'text.secondary' }}>
@@ -316,7 +316,7 @@ function ServerRow({ server, startOpen, onAction, onReplace, onDelete }: {
           {server.tools.length ? (
             <ToolList tools={server.tools} label={`Tools of ${server.name}`} />
           ) : (
-            <Typography color="text.secondary" sx={{ fontSize: 13 }}>
+            <Typography color="textSecondary" sx={{ fontSize: 13 }}>
               {server.kind === 'local' ? 'Its tools are listed the first time a workspace starts it.' : server.status === 'needs_auth' ? 'Its tools are listed once it is connected.' : 'This server offers no tools.'}
             </Typography>
           )}
@@ -385,7 +385,7 @@ export function McpServers() {
         <Box sx={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'space-between', gap: 2, flexWrap: 'wrap' }}>
           <Box sx={{ flex: '1 1 320px' }}>
             <Typography component="h1" sx={{ fontSize: 24, fontWeight: 600, letterSpacing: '-0.01em' }}>Connectors</Typography>
-            <Typography color="text.secondary" sx={{ fontSize: 14, mt: 0.5 }}>
+            <Typography color="textSecondary" sx={{ fontSize: 14, mt: 0.5 }}>
               MCP servers give your agents tools from other services. Turn them on per workspace with /mcp; the agent asks before calling them unless the workspace is on yolo.
             </Typography>
           </Box>
@@ -405,7 +405,7 @@ export function McpServers() {
             <CableOutlined sx={{ fontSize: 28, color: 'text.secondary' }} />
             <Box>
               <Typography sx={{ fontWeight: 600 }}>No servers yet</Typography>
-              <Typography color="text.secondary" sx={{ fontSize: 14 }}>Add a server by its URL, or a command that runs it in the workspace.</Typography>
+              <Typography color="textSecondary" sx={{ fontSize: 14 }}>Add a server by its URL, or a command that runs it in the workspace.</Typography>
             </Box>
             {addButton}
           </Box>
@@ -445,7 +445,7 @@ export function McpServers() {
         <Dialog open onClose={() => setDeleting(null)}>
           <DialogTitle>Delete {deleting.name}?</DialogTitle>
           <DialogContent>
-            <Typography color="text.secondary">Workspaces that use it stop using it. Its stored sign-in and values are deleted.</Typography>
+            <Typography color="textSecondary">Workspaces that use it stop using it. Its stored sign-in and values are deleted.</Typography>
           </DialogContent>
           <DialogActions sx={{ px: 3, pb: 2 }}>
             <Button onClick={() => setDeleting(null)}>Cancel</Button>

@@ -48,9 +48,10 @@ async def test_ask_mode_waits_for_allow_then_runs(fake_runner):
     turn = start("1" * 32, shell_then_done("echo hi"))
     shown = await card(turn)
     assert shown["tool"] == "shell" and shown["input"] == {"command": "echo hi"} and shown["subagent"] is None
-    assert not ran(fake_runner, "echo hi")
+    assert not ran(fake_runner, "echo hi") and turn.gate.waiting
     assert approvals.answer(shown["id"], WS, "u1", "allow")
     await asyncio.wait_for(turn.ended.wait(), 5)
+    assert not turn.gate.waiting
     assert ran(fake_runner, "echo hi") and turn.status == "done"
     assert events(turn, "approval_done") == [{"id": shown["id"], "decision": "allow"}]
 

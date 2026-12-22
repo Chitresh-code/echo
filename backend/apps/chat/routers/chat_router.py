@@ -1,11 +1,12 @@
 import uuid
+from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from apps.chat.models.signals import TurnSignals
-from apps.chat.models.chat import ApprovalAnswer, Chat, ChatDetail, ChatList, StopResult, TurnRequest
+from apps.chat.models.chat import ApprovalAnswer, Chat, ChatDetail, ChatList, StopResult, TurnRequest, UserChats
 from apps.agents.models.agent import DEFAULT_NAME
 from apps.agents.services import titles
 from apps.chat.repositories import signals as signal_rows
@@ -13,6 +14,8 @@ from apps.chat.services import agent_factory, approvals, chat_service, turn_serv
 from apps.chat.services.sse import message
 from apps.credentials.models.credential import Deleted
 from apps.credentials.services import credential_service, providers
+from apps.usage.models.usage import Totals
+from apps.usage.repositories import usage as ledger
 from apps.usage.services.meter import Meter
 from apps.agents.repositories import agents
 from apps.agents.routers.agent_router import CurrentUser, Db, OwnedAgent
@@ -33,6 +36,19 @@ async def create_chat(agent_id: OwnedAgent) -> Chat:
     return Chat(id=uuid.uuid4().hex)
 
 
+@router.get(
+    "/api/chats",
+    summary="List your chats in every agent, most recently used first",
+    description="50 at a time; pass `before` (`<agent_id>.<id>` of the last chat) for the ones after it. "
+    "`q` keeps the chats whose title or agent's name contains it.",
+    tags=["chat"],
+)
+async def list_all_chats(
+    user: CurrentUser, session: Db, before: Annotated[str | None, Query(max_length=65)] = None, q: Annotated[str | None, Query(max_length=100)] = None,
+) -> UserChats:
+    return await chat_service.list_all(session, user.id, before, q.strip() if q else None)
+
+
 @router.get("/api/agents/{agent_id}/chats", summary="List an agent's chats, most recently used first", tags=["chat"])
 async def list_chats(agent_id: OwnedAgent, session: Db, before: str | None = None) -> ChatList:
     return await chat_service.list_chats(session, agent_id, before)
@@ -47,6 +63,18 @@ async def list_chats(agent_id: OwnedAgent, session: Db, before: str | None = Non
 )
 async def get_chat(agent_id: OwnedAgent, chat_id: str, session: Db, before: str | None = None) -> ChatDetail:
     return await chat_service.chat_detail(session, agent_id, chat_id, before)
+
+
+@router.get(
+    "/api/agents/{agent_id}/chats/{chat_id}/usage",
+    summary="What a chat's turns have used and cost",
+    description="Includes a turn that has just ended, and leaves out one still running. Costs are in millionths of a US dollar and are estimates from list prices.",
+    tags=["chat"],
+)
+async def get_chat_usage(agent_id: OwnedAgent, chat_id: str, user: CurrentUser, session: Db) -> Totals:
+    # A turn's usage is stored just after its stream ends; while one runs, the finished ones are enough.
+    await turn_service.stored(agent_id, chat_service.check_id(chat_id))
+    return Totals(**await ledger.chat_totals(session, user.id, agent_id, chat_id))
 
 
 @router.delete("/api/agents/{agent_id}/chats/{chat_id}", summary="Delete a chat and everything the agent kept of it", tags=["chat"])
@@ -127,6 +155,7 @@ def _stream(events) -> StreamingResponse:
     description="`credential_id` is one of your keys and `model` a model it can use. "
     "Streams `turn` ({id}) first, then `text` ({text}), `tool` ({id, name}) and then `done` ({stopReason, usage}), `error` ({code, message}) or `stopped`. "
     "The turn runs on the server until it ends: closing the stream does not stop it, and it can be followed again from its events route. "
+    "After the ending, a turn that changed files sends `changed` ({files, total, overlapped}). "
     "The first turn of a workspace that was never named also sends `title` ({name}) once, at any point, possibly after `done`. "
     "Swagger UI cannot show a stream; use `curl -N`.",
     tags=["chat"],

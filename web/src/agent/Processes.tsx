@@ -48,13 +48,13 @@ export function Processes({ agentId, ports, onShow }: Props) {
       {shown && <Alert severity="error" onClose={() => (setError(''), ports.clearError())} sx={{ borderRadius: 0, py: 0 }}>{shown}</Alert>}
       <Box sx={{ overflow: 'auto', flexShrink: 0, maxHeight: logsOf ? '45%' : '100%' }}>
         {ports.data && processes.length === 0 && listening.length === 0 && (
-          <Typography color="text.secondary" sx={{ px: 2, py: 1.5, fontSize: 13 }}>
-            Nothing is running. Ask the agent to start a dev server, and its page opens in a tab beside your files.
+          <Typography color="textSecondary" sx={{ px: 2, py: 1.5, fontSize: 13 }}>
+            Nothing is running. Ask the agent to start a dev server, then open its page in Preview.
           </Typography>
         )}
         {listening.length > 0 && (
           <Box sx={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 1, px: 2, py: 1 }}>
-            <Typography color="text.secondary" sx={{ fontSize: 12 }}>Listening</Typography>
+            <Typography color="textSecondary" sx={{ fontSize: 12 }}>Listening</Typography>
             {listening.map((p) => (
               <Button key={p} size="small" variant="outlined" onClick={() => onShow(p)} sx={{ fontFamily: MONO, minWidth: 0 }}>{p}</Button>
             ))}
@@ -68,7 +68,7 @@ export function Processes({ agentId, ports, onShow }: Props) {
               <Box component="span" title={p.command} sx={{ fontFamily: MONO, fontSize: 12, color: 'text.secondary', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flexGrow: 1, minWidth: 0 }}>
                 {p.command}
               </Box>
-              <Typography component="span" color="text.secondary" sx={{ fontSize: 12, flexShrink: 0 }}>
+              <Typography component="span" color="textSecondary" sx={{ fontSize: 12, flexShrink: 0 }}>
                 {p.status === 'running' ? 'running' : `exited ${p.exit_code ?? ''}`.trim()}
               </Typography>
               <Button size="small" aria-pressed={logsOf === p.name} onClick={() => { setLog(''); setLogsOf(logsOf === p.name ? null : p.name) }}>Output</Button>

@@ -1,5 +1,9 @@
 import { expect, test } from 'vitest'
-import { bytes, storageLevel } from './format'
+import { bytes, duration, storageLevel } from './format'
+
+test('a duration reads as a clock would say it', () => {
+  expect([0, 59, 60, 72, 3720].map(duration)).toEqual(['0 s', '59 s', '1 min', '1 min 12 s', '1 h 2 min'])
+})
 
 test('bytes', () => {
   expect(bytes(512)).toBe('512 bytes')

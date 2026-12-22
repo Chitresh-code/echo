@@ -8,6 +8,27 @@ Every change adds a line under the current version heading (the newest one, mark
 
 Until the first public release the major version stays 0. Each feature gets its own minor version (0.6.0, 0.7.0), and a fix shipped on its own between features gets the next patch version (0.6.1). When a version is finished, replace "in progress" with the date, set `version` in `backend/pyproject.toml` and `web/package.json` to it, and open the next heading above it marked "in progress" when work on the next one starts.
 
+## 0.26.0 (2026-12-22)
+
+### Added
+- `GET /api/chats` lists your chats in every workspace, most recently used first, and searches their titles and workspace names (`q`). Each says whether it is running and whether it waits for your approval.
+- `GET /api/agents/{id}/chats/{chat}/usage` gives what a chat's turns used and cost.
+- A turn that changed files sends a `changed` event after its ending, with each file's lines added and removed. It is stored with the turn, and comes after the reply so it delays nothing. A turn's signals carry the same counts.
+- The sidebar lists your chats from every workspace, with those working or waiting for approval at the top. It refreshes every 5 seconds while a chat runs and every 30 seconds otherwise, and not while the page is hidden.
+- Search for chats and workspaces from any page, with Ctrl+K or Cmd+K.
+- The home screen can start a chat in a workspace you already have.
+- An Overview panel shows what the chat used and cost, changed files, storage, what is running, and switches for the workspace's connectors.
+- A card under a reply lists the files it changed, with the lines added and removed.
+
+### Changed
+- Overview, Files, Preview and Learned open one at a time from a rail on the right edge of a chat. The terminal opens under any of them, or with none, and stays connected as panels open and close. Skills and notes are together in Learned.
+- A server that starts listening puts a dot on the Preview button instead of opening a tab beside your files.
+- The steps of a finished reply fold into one line. What the agent wrote, and calls that were denied or timed out, stay in view.
+- On a phone, panels open over the chat, and Back returns to it.
+- Unsent text is kept for each chat instead of each workspace.
+- Credentials, Connectors and Usage moved from the sidebar to the account menu. Renaming and deleting a workspace moved to the menu at the top of a chat.
+- New dark and light colors, in the app and the guide.
+
 ## 0.25.0 (2026-12-22)
 
 ### Added

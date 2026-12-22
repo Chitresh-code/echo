@@ -69,7 +69,7 @@ export function CommandMenu({ id, label, rows, active, onPick, onHover, empty }:
           })}
         </Box>
       ))}
-      {rows.length === 0 && empty && <Typography sx={{ px: 1.5, py: 1, fontSize: 13 }} color="text.secondary">{empty}</Typography>}
+      {rows.length === 0 && empty && <Typography sx={{ px: 1.5, py: 1, fontSize: 13 }} color="textSecondary">{empty}</Typography>}
     </Box>
   )
 }

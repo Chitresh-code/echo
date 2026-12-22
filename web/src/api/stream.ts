@@ -4,6 +4,14 @@ import type { ApprovalDecision, Usage } from './types'
 export type Remembered = { kind: 'note' | 'skill' | 'agents_md'; name: string }
 export type HeldBack = { path: string; restored: boolean }
 
+/** What a turn changed in the workspace. `status` is git's letter; the counts are null for a binary file.
+ *  `files` holds the first 100 of `total`. `overlapped`: another turn ran too, so its changes may be among them. */
+export type Changed = {
+  files: { path: string; status: string; added: number | null; removed: number | null }[]
+  total: number
+  overlapped: boolean
+}
+
 export type PlanItem = { text: string; status: 'pending' | 'in_progress' | 'completed' }
 
 /** A tool call waiting for the user. `subagent` is the task of the subagent that made it, or null;
@@ -57,6 +65,8 @@ export type TurnEvent =
   | { event: 'mcp_unavailable'; data: { server: string; reason: string; detail?: string } }
   // The workspace's new name, in the first turn of an unnamed one; it can come after done.
   | { event: 'title'; data: { name: string } }
+  // Comes after the ending, and only when something changed.
+  | { event: 'changed'; data: Changed }
 
 /** Splits a server-sent event stream into events. Chunks can end anywhere, even mid-line, so the
  *  unfinished tail is kept for the next chunk. */

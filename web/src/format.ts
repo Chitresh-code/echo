@@ -38,3 +38,11 @@ export function money(micros: number): string {
   if (micros > 0 && micros < 5_000) return '< $0.01'
   return (micros / 1_000_000).toLocaleString('en-US', { style: 'currency', currency: 'USD' })
 }
+
+/** 72 -> "1 min 12 s": how long a turn took. */
+export function duration(seconds: number): string {
+  const s = seconds % 60
+  const m = Math.floor(seconds / 60)
+  if (m >= 60) return `${Math.floor(m / 60)} h ${m % 60} min`
+  return m ? `${m} min${s ? ` ${s} s` : ''}` : `${s} s`
+}

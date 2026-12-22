@@ -32,7 +32,7 @@ const tokensOf = (t: UsageReport['totals']) => t.input_tokens + t.output_tokens 
 function Stat({ label, value }: { label: string; value: string }) {
   return (
     <Box sx={{ ...card, p: 2, flex: '1 1 140px', minWidth: 0 }}>
-      <Typography color="text.secondary" sx={{ fontSize: 12 }}>{label}</Typography>
+      <Typography color="textSecondary" sx={{ fontSize: 12 }}>{label}</Typography>
       <Typography sx={{ fontSize: 22, fontWeight: 600, mt: 0.5 }}>{value}</Typography>
     </Box>
   )
@@ -49,7 +49,7 @@ function Shares({ title, shares, missing }: { title: string; shares: UsageShare[
             <Box sx={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: s.name ? 'text.primary' : 'text.secondary' }}>
               {s.name ?? missing}
             </Box>
-            <Typography color="text.secondary" sx={{ fontSize: 12, flexShrink: 0 }}>
+            <Typography color="textSecondary" sx={{ fontSize: 12, flexShrink: 0 }}>
               {compact(s.tokens)} tokens · {s.turns} {s.turns === 1 ? 'turn' : 'turns'}
             </Typography>
             <Box sx={{ width: 72, textAlign: 'right', flexShrink: 0, fontVariantNumeric: 'tabular-nums' }}>
@@ -89,7 +89,7 @@ export function Usage() {
       <Box component="main" sx={{ width: '100%', maxWidth: 760, mx: 'auto', px: 2, py: { xs: 4, md: 6 }, display: 'flex', flexDirection: 'column', gap: 3 }}>
         <Box>
           <Typography component="h1" sx={{ fontSize: 24, fontWeight: 600, letterSpacing: '-0.01em' }}>Usage</Typography>
-          <Typography color="text.secondary" sx={{ fontSize: 14, mt: 0.5 }}>
+          <Typography color="textSecondary" sx={{ fontSize: 14, mt: 0.5 }}>
             Tokens your turns used on your keys and what they likely cost, counting subagents and side work such as page summaries and memory.
           </Typography>
         </Box>
@@ -109,7 +109,7 @@ export function Usage() {
         {empty && (
           <Box sx={{ ...card, p: 4, textAlign: 'center' }}>
             <Typography sx={{ fontWeight: 600 }}>No usage in this period</Typography>
-            <Typography color="text.secondary" sx={{ fontSize: 14, mt: 0.5 }}>Turns you run in any workspace show up here with their cost.</Typography>
+            <Typography color="textSecondary" sx={{ fontSize: 14, mt: 0.5 }}>Turns you run in any workspace show up here with their cost.</Typography>
           </Box>
         )}
         {report && !empty && (
@@ -138,16 +138,16 @@ export function Usage() {
         {report && (
           <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
             {unpricedModels.length > 0 && (
-              <Typography color="text.secondary" sx={{ fontSize: 12 }}>
+              <Typography color="textSecondary" sx={{ fontSize: 12 }}>
                 {unpricedModels.join(', ')} {unpricedModels.length === 1 ? 'has' : 'have'} no known price, so {compact(report.totals.unpriced_tokens)} tokens are left out of the cost.
               </Typography>
             )}
             {report.since && start < report.since.slice(0, 10) && (
-              <Typography color="text.secondary" sx={{ fontSize: 12 }}>
+              <Typography color="textSecondary" sx={{ fontSize: 12 }}>
                 Counting started on {new Date(report.since).toLocaleDateString(undefined, { dateStyle: 'medium' })}; earlier turns are not included.
               </Typography>
             )}
-            <Typography color="text.secondary" sx={{ fontSize: 12 }}>
+            <Typography color="textSecondary" sx={{ fontSize: 12 }}>
               Costs are estimates from public list prices (updated {localDate(report.prices.fetched).toLocaleDateString(undefined, { dateStyle: 'medium' })}). Your provider's bill is exact: discounts, free tiers and taxes are not in these numbers.
             </Typography>
           </Box>

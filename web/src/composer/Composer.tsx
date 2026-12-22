@@ -20,7 +20,8 @@ const COUNTER_FROM = 90_000
 const DRAFT_DELAY = 300
 
 type Props = {
-  /** Where the unsent text is kept in this tab: one per workspace, and "home". */
+  /** Where the unsent text is kept in this tab: one per chat, one per workspace for its new chat, and
+   *  "home". When it changes, as when a new chat gets its id, the text on screen moves with it. */
   draftKey: string
   /** No key yet, say: the box shows but takes no input. */
   disabled?: boolean
@@ -45,7 +46,7 @@ const visuallyHidden = { position: 'absolute', width: '1px', height: '1px', over
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
-function readDraft(key: string): string {
+export function readDraft(key: string): string {
   try {
     return sessionStorage.getItem(DRAFT_PREFIX + key) ?? ''
   } catch {
@@ -233,6 +234,14 @@ export function Composer({ draftKey, disabled = false, busy = false, onSend, onS
     editor.setEditable(!disabled)
   }, [editor, disabled])
 
+  const keptAt = useRef(draftKey)
+  useEffect(() => {
+    if (keptAt.current === draftKey || editor.isDestroyed) return
+    writeDraft(keptAt.current, '')
+    writeDraft(draftKey, editor.getMarkdown())
+    keptAt.current = draftKey
+  }, [editor, draftKey])
+
   // A draft typed in the last moment before leaving is still kept.
   useEffect(
     () => () => {
@@ -297,7 +306,7 @@ export function Composer({ draftKey, disabled = false, busy = false, onSend, onS
       <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, px: 1, pb: 1, pt: 0.5 }}>
         <Box sx={{ flexGrow: 1, minWidth: 0 }}>{footer}</Box>
         {showCount && (
-          <Typography role="status" color={tooLong ? 'error' : 'text.secondary'} sx={{ fontSize: 12, fontFamily: MONO }}>
+          <Typography role="status" color={tooLong ? 'error' : 'textSecondary'} sx={{ fontSize: 12, fontFamily: MONO }}>
             {tooLong ? `Too long to send: ${length.toLocaleString()} of ${MESSAGE_CHARS.toLocaleString()} characters` : `${length.toLocaleString()} / ${MESSAGE_CHARS.toLocaleString()}`}
           </Typography>
         )}
