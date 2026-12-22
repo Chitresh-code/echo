@@ -148,12 +148,16 @@ def check(change: ProposedChange, prompts: list[str], found: set[str], now: Lear
     for text in (change.problem, change.expected):
         if not text.strip() or len(text) > TEXT_MAX:
             raise ValueError(f"its problem and expected change must be 1 to {TEXT_MAX} characters")
-    content, target, sources, scope = content_for(change.op, change.kind, change.target, change.content, change.skill_files, change.sources, now, change.scope)
+    op = change.op
+    # Small models often call a new item an update. Naming nothing that exists in either scope, it can only be an add.
+    if op == "update" and not any(now.has(change.kind, change.target.strip(), s) for s in ("workspace", "user")):
+        op = "add"
+    content, target, sources, scope = content_for(op, change.kind, change.target, change.content, change.skill_files, change.sources, now, change.scope)
     # A note being changed keeps how it loads unless the reviewer says otherwise.
-    load = (change.load or (now.load(scope, target) if change.op != "add" else "always")) if change.kind == "note" else "always"
+    load = (change.load or (now.load(scope, target) if op != "add" else "always")) if change.kind == "note" else "always"
     return {
-        "op": change.op, "kind": change.kind, "target": target, "sources": sources, "content": content, "scope": scope, "load": load,
-        "over_budget": over_budget(change.op, change.kind, scope, target, sources, content, now),
+        "op": op, "kind": change.kind, "target": target, "sources": sources, "content": content, "scope": scope, "load": load,
+        "over_budget": over_budget(op, change.kind, scope, target, sources, content, now),
         "base": {_key(change.kind, n, scope): now.get(change.kind, n, scope) for n in [target, *sources]},
         "problem": change.problem.strip(), "expected": change.expected.strip(), "trigger": change.trigger, "quote": quote,
         "checked_against": [c[:200] for c in change.checked_against[:20]],

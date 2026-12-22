@@ -40,8 +40,8 @@ def run(db, monkeypatch, tmp_path):
     monkeypatch.setattr(scheduler, "build_model", lambda *a: model)
     monkeypatch.setattr(proposals, "read_learned", _read_learned(settings))
 
-    async def go(answer, tainted=False, auto=False, attempts=0, checks=(), misses=()):
-        model.replies = [[("tool", "ReviewerOutput", {"proposals": answer, "checks": list(checks), "misses": list(misses)})]]
+    async def go(answer, tainted=False, auto=False, attempts=0, checks=(), misses=(), earlier=()):
+        model.replies = [[("tool", "ReviewerOutput", {"proposals": e})] for e in earlier] + [[("tool", "ReviewerOutput", {"proposals": answer, "checks": list(checks), "misses": list(misses)})]]
         await add_turn(db, "1" * 32, prompt="add the deps")
         await add_turn(db, "2" * 32, prompt="No, always use pnpm here.")
         await db.execute(sa.text("update turns set credential_id='k', model='m'"))
@@ -77,6 +77,14 @@ async def test_a_correction_becomes_an_open_proposal_with_review_usage(run, db):
     [row] = (await db.execute(sa.select(usage))).mappings().all()
     assert row["kind"] == "review" and row["turn_id"] == review["id"] and row["input_tokens"] == 100
     assert "always use pnpm" in model.all_messages[0][0]["content"][0]["text"]
+
+
+async def test_a_change_without_its_content_goes_back_to_the_model(run, db):
+    """Left optional, a small model often skipped it and the change was dropped."""
+    review, model = await run([NOTE], earlier=[[{k: v for k, v in NOTE.items() if k != "content"}]])
+    assert model.calls == 2 and review["status"] == "done" and review["dropped"] == []
+    [p] = await learning.proposals_for(db, A, "open", 10)
+    assert p["content"] == {"text": NOTE["content"]}
 
 
 async def test_auto_accept_keeps_notes_only_from_untainted_chats(run, db):

@@ -23,7 +23,8 @@ class ProposedChange(BaseModel):
     kind: Kind
     target: str = Field(description="For a note: its name as listed, or for add its title. For a skill: its folder name. For AGENTS.md: AGENTS.md.")
     sources: list[str] = Field(default_factory=list, description="For merge: the other items of the same kind folded into the target and retired.")
-    content: str = Field("", description="The note's whole text (first line is its title), the skill's whole SKILL.md, or the whole new AGENTS.md. Empty for retire.")
+    # Required, so an answer that leaves it out goes back to the model to complete instead of being dropped.
+    content: str = Field(description="For add, update and merge: the note's whole new text (first line is its title), the skill's whole SKILL.md, or the whole new AGENTS.md, never left empty. For retire: an empty string.")
     skill_files: dict[str, str] = Field(default_factory=dict, description="For a skill: its other files by path inside its folder. Usually empty.")
     problem: str = Field(description="The problem this addresses, in one sentence.")
     expected: str = Field(description="What the agent will do differently once this is kept, in one sentence.")
@@ -43,8 +44,8 @@ class Miss(BaseModel):
 
 
 class ReviewerOutput(BaseModel):
-    proposals: list[ProposedChange] = Field(default_factory=list, description="At most 3. Empty, the default, when nothing is worth keeping.")
-    checks: list[DraftCheck] = Field(default_factory=list, description="At most 2, only for a turn the user corrected. Usually empty.")
+    proposals: list[ProposedChange] = Field(default_factory=list, description="At most 3. Empty when the chat holds no lasting lesson that is not already kept.")
+    checks: list[DraftCheck] = Field(default_factory=list, description="At most 2, only for a turn the user corrected. Empty otherwise.")
     misses: list[Miss] = Field(default_factory=list, description="At most 3, only when the user corrected the agent about what a change kept earlier was meant to fix. Usually empty.")
 
 

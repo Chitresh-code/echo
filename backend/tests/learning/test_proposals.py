@@ -28,7 +28,7 @@ def test_a_note_resting_on_the_users_words_is_kept_with_its_base():
     ({"quote": "use yarn everywhere please"}, {"follow_up"}, "quote"),
     ({"quote": "pnpm"}, {"follow_up"}, "quote"),
     ({}, {"user_edit"}, "trigger"),
-    ({"op": "update", "target": "nope"}, {"follow_up"}, "does not exist"),
+    ({"op": "retire", "target": "nope"}, {"follow_up"}, "does not exist"),
     ({"content": "Use pnpm"}, {"follow_up"}, "already exists"),
     ({"op": "merge", "target": "use-pnpm", "sources": []}, {"follow_up"}, "merge"),
     ({"kind": "skill", "target": "Bad Name"}, {"follow_up"}, "skill name"),
@@ -53,6 +53,12 @@ def test_stale_when_a_target_changed_since():
     row = check(change(op="update", target="use-pnpm", content="Use pnpm always"), PROMPTS, {"follow_up"}, learned())
     assert not stale(row, learned())
     assert stale(row, learned(notes={"use-pnpm": "edited by the user"}))
+
+
+def test_an_update_of_something_that_does_not_exist_is_an_add():
+    row = check(change(op="update", target="package rules"), PROMPTS, {"follow_up"}, learned())
+    assert row["op"] == "add" and row["target"] == "package-manager" and row["base"] == {"note:package-manager": None}
+    assert check(change(op="update", target="use-pnpm"), PROMPTS, {"follow_up"}, learned())["op"] == "update"
 
 
 def test_edited_content_is_checked_like_the_reviewers():

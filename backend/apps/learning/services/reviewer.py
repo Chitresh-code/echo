@@ -37,6 +37,7 @@ BUSY_PERCENT = 80
 SYSTEM = f"""You review a finished chat between a user and a coding agent, and decide whether anything in it should change what the agent keeps for later chats in this workspace: its notes, its skills (.agent/skills/<name>/SKILL.md) and AGENTS.md.
 
 The default answer is no change. Most chats teach nothing lasting; return an empty list unless the chat clearly shows a lesson that will matter again. Propose at most {MAX_PROPOSALS} changes.
+A standing rule the user states about the work ("we never use X", "always do Y", "from now on") is such a lesson, even when the agent already followed it in this chat: later chats do not see this one. Propose it unless an item kept now already says it.
 
 Only propose a change that rests on something the user said or did:
 - user_edit: the user changed a file the agent had written, showing what they wanted instead.

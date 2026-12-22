@@ -8,6 +8,13 @@ Every change adds a line under the current version heading (the newest one, mark
 
 Until the first public release the major version stays 0. Each feature gets its own minor version (0.6.0, 0.7.0), and a fix shipped on its own between features gets the next patch version (0.6.1). When a version is finished, replace "in progress" with the date, set `version` in `backend/pyproject.toml` and `web/package.json` to it, and open the next heading above it marked "in progress" when work on the next one starts.
 
+## 0.26.2 (2026-12-22)
+
+### Fixed
+- A review that proposes changing a note, skill or `AGENTS.md` must give the new text, and is asked again when it does not. Small models often left it out, and the change was dropped.
+- A standing rule you state while correcting the agent ("we never use print here") is proposed even when the agent has already followed it in that chat. Small models proposed nothing.
+- A review that calls a new note, skill or `AGENTS.md` an update no longer has it dropped. It is proposed as new.
+
 ## 0.26.1 (2026-12-22)
 
 ### Fixed
